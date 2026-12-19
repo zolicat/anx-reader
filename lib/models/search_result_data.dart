@@ -1,14 +1,10 @@
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/models/search_note_group.dart';
-import 'package:freezed_annotation/freezed_annotation.dart';
 
-part 'search_result_data.freezed.dart';
+typedef SearchNoteHit = ({Book book, int noteId});
 
-@freezed
-abstract class SearchResultData with _$SearchResultData {
-  const factory SearchResultData({
-    required List<Book> books,
-    required List<SearchNoteGroup> noteGroups,
-  }) = _SearchResultData;
-  static const empty = SearchResultData(books: [], noteGroups: []);
+class SearchResultData {
+  const SearchResultData({required this.books, required this.noteHits});
+  final List<Book> books;
+  final List<SearchNoteHit> noteHits;
+  static const empty = SearchResultData(books: [], noteHits: []);
 }

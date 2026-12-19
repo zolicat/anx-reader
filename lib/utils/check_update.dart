@@ -23,12 +23,13 @@ Future<void> checkUpdate(bool manualCheck) async {
   }
   Prefs().lastShowUpdate = DateTime.now();
 
-  BuildContext context = navigatorKey.currentContext!;
+  final context = navigatorKey.currentContext;
+  if (context == null) return;
   Response response;
   try {
     response = await Dio().get('https://api.anx.anxcye.com/api/info/latest');
   } catch (e) {
-    if (manualCheck) {
+    if (manualCheck && context.mounted) {
       AnxToast.show(L10n.of(context).commonFailed);
     }
     AnxLog.severe('Update: Failed to check for updates $e');
@@ -55,8 +56,9 @@ Future<void> checkUpdate(bool manualCheck) async {
     }
   }
 
+  if (!context.mounted) return;
   if (needUpdate) {
-    if (manualCheck) {
+    if (manualCheck && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
     SmartDialog.show(

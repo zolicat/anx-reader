@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/enums/book_sync_status.dart';
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
@@ -57,7 +58,8 @@ class SyncStatusBottomSheet extends ConsumerWidget {
             ) ??
         0;
     File localDb = File(join((dbPath), 'app_database.db'));
-    final DateTime localUpdateTime = localDb.lastModifiedSync();
+    final DateTime localUpdateTime = DBHelper.getLatestModTime(localDb.path);
+    final sync = ref.read(syncProvider.notifier);
 
     final DateTime? lastUploadTime = Prefs().lastUploadBookDate;
 
@@ -68,6 +70,16 @@ class SyncStatusBottomSheet extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildSyncingIndicator(syncState, theme, l10n),
+            if (!syncState.isSyncing && sync.lastSyncError != null)
+              Text(sync.lastSyncError!,
+                  style: TextStyle(color: theme.colorScheme.error)),
+            if (!syncState.isSyncing && sync.reading.pending)
+              const Text('本机阅读进度待上传'),
+            OutlinedButton.icon(
+              onPressed: syncState.isSyncing ? null : sync.quickSync,
+              icon: const Icon(Icons.bolt),
+              label: const Text('快速同步（仅数据库）'),
+            ),
             const SizedBox(height: 10),
             _buildUpdateTimeInfo(localUpdateTime, lastUploadTime, theme, l10n),
             const SizedBox(height: 30),
@@ -125,6 +137,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
       );
     }
 
+    if (syncState.fileName.isEmpty) return Text(l10n.webdavSyncing);
     final syncDirection = syncState.direction == SyncDirection.upload
         ? l10n.bookSyncStatusUploadingTitle
         : l10n.bookSyncStatusDownloadingTitle;
@@ -314,7 +327,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
               onPressed: () {
                 final remoteOnlyIds = ref
                         .read(syncStatusProvider)
-                        .whenData((data) => data.remoteOnly)
+                        .whenData((data) => data.remoteOnly.toList())
                         .valueOrNull ??
                     [];
                 if (remoteOnlyIds.isNotEmpty) {
@@ -333,7 +346,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
                 icon: const Icon(Icons.sync),
                 label: Text(L10n.of(context).syncNow),
                 onPressed: () {
-                  final isSyncing = ref.watch(syncProvider).isSyncing;
+                  final isSyncing = ref.read(syncProvider).isSyncing;
                   if (isSyncing) {
                     AnxToast.show(l10n.webdavSyncing);
                   } else {

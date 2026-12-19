@@ -46,12 +46,14 @@ Future<void> showContextMenu(
     );
 
     final id = await bookNoteDao.save(bookNote);
+    if (!playerKey.mounted || playerKey != epubPlayerKey.currentState) return;
     bookNote.setId(id);
     playerKey.addAnnotation(bookNote);
     annoId = id;
     isNewNote = true;
   }
 
+  if (!context.mounted) return;
   final renderBox =
       epubPlayerKey.currentContext?.findRenderObject() as RenderBox?;
   final renderBoxSize = renderBox?.size;
@@ -114,6 +116,7 @@ Future<void> showContextMenu(
   playerKey.removeOverlay();
 
   void onClose() {
+    if (!playerKey.mounted) return;
     playerKey.webViewController.execute('clearSelection()');
     playerKey.removeOverlay();
     playerKey.restoreReaderFocus();
@@ -127,7 +130,7 @@ Future<void> showContextMenu(
     boxShadow: [
       if (!Prefs().eInkMode)
         BoxShadow(
-          color: Colors.black.withOpacity(0.1),
+          color: Colors.black.withValues(alpha: 0.1),
           spreadRadius: 5,
           blurRadius: 7,
           offset: const Offset(0, 3),

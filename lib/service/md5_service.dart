@@ -15,8 +15,7 @@ class MD5Service {
         return null;
       }
 
-      final bytes = await file.readAsBytes();
-      final digest = md5.convert(bytes);
+      final digest = await md5.bind(file.openRead()).first;
       return digest.toString();
     } catch (e) {
       AnxLog.severe('Error calculating MD5 for $filePath: $e');
@@ -90,22 +89,23 @@ class MD5Service {
     );
   }
 
-  static Future<List<ImportFileCheck>> checkImportFiles(
-      List<String> filePaths) async {
-    List<ImportFileCheck> results = [];
+  static Future<List<ImportFileCheck>> checkImportFiles(List<String> filePaths,
+      {BookDao? books}) async {
+    final results = <ImportFileCheck>[];
+    final matches = <String, Book?>{};
 
     for (final filePath in filePaths) {
       final md5 = await calculateFileMd5(filePath);
-      Book? duplicateBook;
-
-      if (md5 != null) {
-        duplicateBook = await checkDuplicateByMd5(md5);
+      final repeated = md5 != null && matches.containsKey(md5);
+      if (md5 != null && !repeated) {
+        matches[md5] = await (books ?? bookDao).getBookByMd5(md5);
       }
+      final duplicateBook = matches[md5];
 
       results.add(ImportFileCheck(
         filePath: filePath,
         md5: md5,
-        isDuplicate: duplicateBook != null && !duplicateBook.isDeleted,
+        isDuplicate: repeated || duplicateBook?.isDeleted == false,
         duplicateBook: duplicateBook,
       ));
     }

@@ -224,9 +224,9 @@ class _MindmapStepTileState extends State<MindmapStepTile> {
     }
 
     final nextMatrix = currentMatrix.clone()
-      ..translate(focalPoint.dx, focalPoint.dy)
-      ..scale(zoomFactor)
-      ..translate(-focalPoint.dx, -focalPoint.dy);
+      ..translateByDouble(focalPoint.dx, focalPoint.dy, 0, 1)
+      ..scaleByDouble(zoomFactor, zoomFactor, zoomFactor, 1)
+      ..translateByDouble(-focalPoint.dx, -focalPoint.dy, 0, 1);
 
     _transformController.value = nextMatrix;
   }

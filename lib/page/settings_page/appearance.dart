@@ -319,7 +319,7 @@ Future<void> showColorPickerDialog(BuildContext context) async {
           TextButton(
             child: Text(L10n.of(context).commonOk),
             onPressed: () {
-              prefsProvider.saveThemeToPrefs(pickedColor.value);
+              prefsProvider.saveThemeToPrefs(pickedColor.toARGB32());
               Navigator.of(context).pop();
             },
           ),

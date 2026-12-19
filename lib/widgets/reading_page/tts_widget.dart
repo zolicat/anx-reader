@@ -30,7 +30,7 @@ class _TtsWidgetState extends State<TtsWidget> {
 
   @override
   void initState() {
-    if (TtsHandler().ttsStateNotifier.value != TtsStateEnum.playing) {
+    if (TtsHandler().ttsStateNotifier.value == TtsStateEnum.stopped) {
       TtsHandler()
           .init(
         widget.epubPlayerKey.currentState!.initTts,
@@ -190,17 +190,14 @@ class _TtsWidgetState extends State<TtsWidget> {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               IconButton(
-                onPressed: () async {
-                  audioHandler.stop();
-                  await widget.epubPlayerKey.currentState!.ttsPrevSection();
-                  TtsHandler().playPrevious();
-                },
+                tooltip: '上一章',
+                onPressed: () => TtsHandler().moveTo(
+                    widget.epubPlayerKey.currentState?.ttsPrevSection),
                 icon: const Icon(EvaIcons.arrowhead_left),
               ),
               IconButton(
-                onPressed: () {
-                  TtsHandler().playPrevious();
-                },
+                tooltip: '上一句',
+                onPressed: TtsHandler().playPrevious,
                 icon: const Icon(EvaIcons.chevron_left),
               ),
               IconButton(
@@ -220,17 +217,14 @@ class _TtsWidgetState extends State<TtsWidget> {
                 icon: const Icon(EvaIcons.stop_circle_outline),
               ),
               IconButton(
-                onPressed: () {
-                  TtsHandler().playNext();
-                },
+                tooltip: '下一句',
+                onPressed: TtsHandler().playNext,
                 icon: const Icon(EvaIcons.chevron_right),
               ),
               IconButton(
-                onPressed: () async {
-                  audioHandler.stop();
-                  await widget.epubPlayerKey.currentState!.ttsNextSection();
-                  TtsHandler().playNext();
-                },
+                tooltip: '下一章',
+                onPressed: () => TtsHandler().moveTo(
+                    widget.epubPlayerKey.currentState?.ttsNextSection),
                 icon: const Icon(EvaIcons.arrowhead_right),
               ),
             ],

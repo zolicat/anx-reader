@@ -62,16 +62,12 @@ abstract class RepositoryTool<I extends Object, O> {
 
   Future<String> _execute(I input) async {
     try {
-      AnxLog.info(
-          'AiTool: Executing tool $name with input: ${jsonEncode(input)}');
       final result = await _runWithTimeout(() => run(input));
       final serialized = serializeSuccess(result);
-      final resultJson = jsonEncode(serialized);
-      AnxLog.info('AiTool: Tool $name completed with result: $resultJson');
-      return resultJson;
+      return jsonEncode(serialized);
     } catch (error, stack) {
       if (shouldLogError(error)) {
-        AnxLog.severe('Tool $name failed: $error\n$stack');
+        AnxLog.severe('Tool $name failed: ${error.runtimeType}\n$stack');
       }
       final serialized = serializeError(error);
       return jsonEncode(serialized);

@@ -19,6 +19,14 @@ class BookCover extends StatelessWidget {
   final double? width;
   final double? radius;
 
+  // Bucket nearby sizes so small layout changes reuse cached thumbnails.
+  @visibleForTesting
+  static int? decodeWidth(double width, double scale) {
+    final pixels = width * scale;
+    if (!pixels.isFinite || pixels <= 0) return null;
+    return (pixels / 64).ceil() * 64;
+  }
+
   // Calculate text color based on background brightness
   Color _getContrastColor(Color backgroundColor) {
     final brightness = ThemeData.estimateBrightnessForColor(backgroundColor);
@@ -34,14 +42,18 @@ class BookCover extends StatelessWidget {
     Widget child;
 
     if (file.existsSync()) {
-      child = Container(
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: FileImage(file),
-            fit: BoxFit.cover,
+      child = LayoutBuilder(builder: (context, constraints) {
+        final pixels = decodeWidth(
+            constraints.maxWidth, MediaQuery.devicePixelRatioOf(context));
+        return Container(
+          decoration: BoxDecoration(
+            image: DecorationImage(
+              image: ResizeImage.resizeIfNeeded(pixels, null, FileImage(file)),
+              fit: BoxFit.cover,
+            ),
           ),
-        ),
-      );
+        );
+      });
     } else {
       // Default cover with responsive text and icon
       child = LayoutBuilder(

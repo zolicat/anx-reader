@@ -1,11 +1,14 @@
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/models/book_note.dart';
-import 'package:anx_reader/models/search_note_group.dart';
 import 'package:anx_reader/models/search_result_data.dart';
 
 class SearchRepository {
-  const SearchRepository();
+  SearchRepository({BookDao? books, BookNoteDao? notes})
+      : _books = books ?? bookDao,
+        _notes = notes ?? bookNoteDao;
+  final BookDao _books;
+  final BookNoteDao _notes;
 
   Future<SearchResultData> search(
     String keyword, {
@@ -19,53 +22,37 @@ class SearchRepository {
       return SearchResultData.empty;
     }
 
-    final books = await bookDao.searchBooks(query);
-    final notes = await bookNoteDao.searchBookNotesAdvanced(
-      keyword: query,
+    final books = await _books.searchBooks(query);
+    final notes = await _notes.searchNoteIds(
+      query,
       bookId: bookId,
       from: from,
       to: to,
       limit: limit,
     );
 
-    if (notes.isEmpty) {
-      return SearchResultData(
-          books: books, noteGroups: const <SearchNoteGroup>[]);
-    }
-
-    final notesByBookId = <int, List<BookNote>>{};
+    final notesByBookId = <int, List<int>>{};
     for (final note in notes) {
-      notesByBookId.putIfAbsent(note.bookId, () => []).add(note);
+      notesByBookId.putIfAbsent(note.bookId, () => []).add(note.id);
     }
 
     final relatedBookIds = notesByBookId.keys.toList(growable: false);
-    final relatedBooks = await bookDao.selectBooksByIds(relatedBookIds);
+    final relatedBooks = await _books.selectBooksByIds(relatedBookIds);
     final relatedBookMap = {
       for (final book in relatedBooks) book.id: book,
     };
 
-    final seenBookIds = <int>{};
-    final noteGroups = <SearchNoteGroup>[];
-    for (final note in notes) {
-      final bookId = note.bookId;
-      if (!seenBookIds.add(bookId)) {
-        continue;
+    final hits = <SearchNoteHit>[];
+    for (final group in notesByBookId.entries) {
+      final book = relatedBookMap[group.key];
+      if (book == null) continue;
+      for (final id in group.value) {
+        hits.add((book: book, noteId: id));
       }
-
-      final book = relatedBookMap[bookId];
-      if (book == null) {
-        continue;
-      }
-
-      final groupNotes = List<BookNote>.from(notesByBookId[bookId] ?? const []);
-      noteGroups.add(
-        SearchNoteGroup(
-          book: book,
-          notes: groupNotes,
-        ),
-      );
     }
-
-    return SearchResultData(books: books, noteGroups: noteGroups);
+    return SearchResultData(books: books, noteHits: hits);
   }
+
+  Future<List<BookNote>> loadNotes(List<int> ids) =>
+      _notes.selectNotesByIds(ids);
 }

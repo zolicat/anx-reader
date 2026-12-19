@@ -6,8 +6,6 @@ import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/enums/ai_panel_position.dart';
 import 'package:anx_reader/enums/ai_chat_display_mode.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
@@ -134,22 +132,34 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     super.initState();
   }
 
+  void resumeSession() {
+    _readTimeWatch.start();
+    _sessionStart ??= DateTime.now();
+  }
+
+  void saveSession() {
+    _readTimeWatch.stop();
+    final seconds = _readTimeWatch.elapsed.inSeconds;
+    final started = _sessionStart;
+    final bookId = _book.id;
+    _sessionStart = null;
+    _readTimeWatch.reset();
+    if (seconds > 0) {
+      Sync().reading.save(() => readingTimeDao.insertReadingTime(
+            ReadingTime(bookId: bookId, readingTime: seconds),
+            startedAt: started,
+          ));
+    }
+  }
+
   @override
   void dispose() {
-    Sync().syncData(SyncDirection.upload, ref, trigger: SyncTrigger.auto);
-    _readTimeWatch.stop();
+    saveSession();
+    unawaited(Sync().leaveReader());
     _awakeTimer?.cancel();
     WakelockPlus.disable();
     showStatusBar();
     WidgetsBinding.instance.removeObserver(this);
-    readingTimeDao.insertReadingTime(
-      ReadingTime(
-        bookId: _book.id,
-        readingTime: _readTimeWatch.elapsed.inSeconds,
-      ),
-      startedAt: _sessionStart,
-    );
-    _sessionStart = null;
     audioHandler.stop();
     // if (_volumeKeyListenerAttached) {
     //   unawaited(_volumeKeyBoard.removeListener());
@@ -307,10 +317,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     super.didChangeAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.resumed:
-        if (!_readTimeWatch.isRunning) {
-          _readTimeWatch.start();
-        }
-        _sessionStart ??= DateTime.now();
+        resumeSession();
         break;
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
@@ -319,23 +326,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         if (_readTimeWatch.isRunning) {
           _readTimeWatch.stop();
         }
-        if (state == AppLifecycleState.paused ||
-            state == AppLifecycleState.hidden ||
-            state == AppLifecycleState.detached) {
-          final elapsedSeconds = _readTimeWatch.elapsed.inSeconds;
-          if (elapsedSeconds > 5) {
-            epubPlayerKey.currentState?.saveReadingProgress();
-            readingTimeDao.insertReadingTime(
-              ReadingTime(
-                bookId: _book.id,
-                readingTime: elapsedSeconds,
-              ),
-              startedAt: _sessionStart,
-            );
-          }
-          _readTimeWatch.reset();
-          _sessionStart = null;
-        }
+        if (state != AppLifecycleState.inactive) saveSession();
         break;
     }
   }
@@ -781,9 +772,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                             await Clipboard.setData(
                                 ClipboardData(text: content!));
                           }
+                          if (!context.mounted) return;
                           AnxToast.show(L10n.of(context)
                               .readingPageCopiedCharacters(len));
                         } catch (e) {
+                          if (!context.mounted) return;
                           AnxToast.show(
                               L10n.of(context).readingPageErrorCopyingContent);
                         }

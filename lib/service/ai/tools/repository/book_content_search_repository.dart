@@ -43,8 +43,6 @@ class BookContentSearchRepository {
     }
 
     final book = await _resolveBook(input.bookId);
-    AnxLog.info(
-        'BookContentSearchRepository: Starting search for book=${book.id}, keyword="$keyword"');
 
     if (Platform.isWindows) {
       final playerState = epubPlayerKey.currentState;
@@ -96,7 +94,7 @@ class BookContentSearchRepository {
       };
     } on Object catch (error, stackTrace) {
       AnxLog.severe(
-          'BookContentSearchRepository: Search failed for book=${book.id}, keyword="$keyword": $error\n$stackTrace');
+          'BookContentSearchRepository: Search failed: ${error.runtimeType}\n$stackTrace');
       rethrow;
     } finally {
       if (session.isActive) {
@@ -416,7 +414,7 @@ class _HeadlessSearchSession {
         await webView.dispose();
       } catch (error, stackTrace) {
         AnxLog.warning(
-            'HeadlessSearchSession(${book.id}): Failed to dispose webview: $error\n$stackTrace');
+            'HeadlessSearchSession(${book.id}): Failed to dispose webview: ${error.runtimeType}\n$stackTrace');
       }
     }
   }

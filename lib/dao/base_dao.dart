@@ -6,10 +6,15 @@ import 'database.dart';
 
 typedef RowMapper<T> = T Function(Map<String, dynamic> row);
 
-abstract class BaseDao {
-  Future<Database> get _database async => DBHelper().database;
+/// Use with LIKE ? ESCAPE '!' for literal text entered in the search box.
+String containsPattern(String text) {
+  final escaped =
+      text.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_');
+  return '%$escaped%';
+}
 
-  Future<Database> get database async => _database;
+abstract class BaseDao {
+  Future<Database> get database => DBHelper().database;
 
   Future<List<T>> queryList<T>(
     String table, {
@@ -24,8 +29,8 @@ abstract class BaseDao {
     int? limit,
     int? offset,
   }) async {
-    final database = await _database;
-    final rows = await database.query(
+    final db = await database;
+    final rows = await db.query(
       table,
       columns: columns,
       distinct: distinct ?? false,
@@ -78,8 +83,8 @@ abstract class BaseDao {
     List<Object?>? arguments,
     required RowMapper<T> mapper,
   }) async {
-    final database = await _database;
-    final rows = await database.rawQuery(sql, arguments);
+    final db = await database;
+    final rows = await db.rawQuery(sql, arguments);
     return rows.map(mapper).toList(growable: false);
   }
 
@@ -98,8 +103,8 @@ abstract class BaseDao {
 
   Future<int> insert(String table, Map<String, Object?> values,
       {ConflictAlgorithm? conflictAlgorithm}) async {
-    final database = await _database;
-    return database.insert(
+    final db = await database;
+    return db.insert(
       table,
       values,
       conflictAlgorithm: conflictAlgorithm,
@@ -113,8 +118,8 @@ abstract class BaseDao {
     List<Object?>? whereArgs,
     ConflictAlgorithm? conflictAlgorithm,
   }) async {
-    final database = await _database;
-    return database.update(
+    final db = await database;
+    return db.update(
       table,
       values,
       where: where,
@@ -128,8 +133,8 @@ abstract class BaseDao {
     String? where,
     List<Object?>? whereArgs,
   }) async {
-    final database = await _database;
-    return database.delete(
+    final db = await database;
+    return db.delete(
       table,
       where: where,
       whereArgs: whereArgs,
@@ -139,7 +144,7 @@ abstract class BaseDao {
   Future<R> transaction<R>(
     Future<R> Function(Transaction txn) action,
   ) async {
-    final database = await _database;
-    return database.transaction(action);
+    final db = await database;
+    return db.transaction(action);
   }
 }

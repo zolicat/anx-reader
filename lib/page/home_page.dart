@@ -1,10 +1,15 @@
 import 'dart:ui';
 
+import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/book_sources_page.dart';
 import 'package:anx_reader/page/home_page/ai_page.dart';
+import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/service/source_download.dart';
 import 'package:anx_reader/service/initialization_check.dart';
 import 'package:anx_reader/page/home_page/bookshelf_page.dart';
 import 'package:anx_reader/page/home_page/notes_page.dart';
@@ -45,6 +50,7 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   String _currentTab = 'bookshelf';
+  final _bookshop = GlobalKey<BookSourcesPageState>();
 
   bool? _expanded;
 
@@ -110,8 +116,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     checkUpdate(false);
     InitializationCheck.check();
     if (Prefs().webdavStatus) {
-      await Sync().init();
-      await Sync().syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
+      final sync = ref.read(syncProvider.notifier);
+      await sync.init();
+      await sync.syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
     }
     loadDefaultFont();
 
@@ -135,6 +142,11 @@ class _HomePageState extends ConsumerState<HomePage> {
         'icon': EvaIcons.book_open,
         'label': L10n.of(context).navBarBookshelf,
         'identifier': 'bookshelf'
+      },
+      {
+        'icon': Icons.storefront_rounded,
+        'label': L10n.of(context).navBarBookshop,
+        'identifier': 'bookshop'
       },
       if (Prefs().bottomNavigatorShowStatistics)
         {
@@ -170,19 +182,63 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     Widget pages(
       int index,
-      BoxConstraints constraints,
       ScrollController? controller,
     ) {
-      final page = [
-        BookshelfPage(controller: controller),
-        if (Prefs().bottomNavigatorShowStatistics)
-          StatisticPage(controller: controller),
-        if (Prefs().bottomNavigatorShowAI && EnvVar.enableAIFeature)
-          AiChatStream(),
-        if (Prefs().bottomNavigatorShowNote) NotesPage(controller: controller),
-        SettingsPage(controller: controller),
-      ];
-      return page[index];
+      final id = navBarItems[index]['identifier'];
+      // Keep the shop's search and account state, but only load picks on first visit.
+      return Stack(fit: StackFit.expand, children: [
+        BookSourcesPage(
+          key: _bookshop,
+          active: id == 'bookshop',
+          onShowShop: () => setState(() => _currentTab = 'bookshop'),
+          onImport: (file) {
+            if (file == null) {
+              BookshelfPageState.pickBooks(context, ref);
+            } else {
+              importBookList([file], context, ref, deleteAfterImport: true);
+            }
+          },
+          onDownload: (file) async {
+            final sync = ref.read(syncProvider.notifier);
+            final receipt =
+                await importSourceBook(file, sync: sync.syncShopBook);
+            if (mounted && receipt.outcome == SourceOutcome.added) {
+              ref.invalidate(bookListProvider);
+            }
+            return receipt;
+          },
+          onPending: () async {
+            final sync = ref.read(syncProvider.notifier);
+            final rows = <SourceReceipt>[];
+            for (final ticket in sync.pendingShopBooks) {
+              final book = await bookDao.getBookByMd5(ticket.digest);
+              if (book == null || !ticket.matches(book)) continue;
+              rows.add(SourceReceipt(SourceOutcome.added, ticket.digest,
+                  title: book.title,
+                  sync: ticket,
+                  retry: () => sync.syncShopBook(book, retry: true)));
+            }
+            return rows;
+          },
+          onRead: (digest) async {
+            final book = await bookDao.getBookByMd5(digest);
+            if (!context.mounted || book == null || book.isDeleted) {
+              return false;
+            }
+            await pushToReadingPage(ref, context, book);
+            return true;
+          },
+        ),
+        if (id == 'bookshelf')
+          BookshelfPage(
+            controller: controller,
+            onManageSources: () => _bookshop.currentState?.showSources(),
+          ),
+        if (id == 'statistics') StatisticPage(controller: controller),
+        if (id == 'ai') AiChatStream(),
+        if (id == 'notes') NotesPage(controller: controller),
+        if (id == 'settings') SettingsPage(controller: controller),
+      ]);
     }
 
     void onBottomTap(int index, bool fromRail) {
@@ -244,6 +300,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           ),
                         ),
                         groupAlignment: 1,
+                        scrollable: true,
                         extended: false,
                         selectedIndex: currentIndex,
                         onDestinationSelected: (int index) =>
@@ -256,7 +313,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ),
                   ),
                 ),
-                Expanded(child: pages(currentIndex, constraints, null)),
+                Expanded(child: pages(currentIndex, null)),
               ],
             ),
           );
@@ -267,9 +324,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           return Scaffold(
             extendBody: true,
             body: BottomBar(
-              width: 330,
-              body: (_, controller) =>
-                  pages(currentIndex, constraints, controller),
+              width: (navBarItems.length * 62.0)
+                  .clamp(0.0, constraints.maxWidth - 16),
+              body: (_, controller) => pages(currentIndex, controller),
               hideOnScroll: Prefs().autoHideBottomBar,
               scrollOpposite: false,
               curve: Curves.easeIn,
@@ -299,10 +356,11 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ),
                     child: BottomNavigationBar(
                       selectedFontSize: 12,
+                      unselectedFontSize: 12,
                       enableFeedback: true,
                       type: BottomNavigationBarType.fixed,
                       landscapeLayout:
-                          BottomNavigationBarLandscapeLayout.linear,
+                          BottomNavigationBarLandscapeLayout.spread,
                       currentIndex: currentIndex,
                       onTap: (int index) => onBottomTap(index, false),
                       items: bottomBarItems,

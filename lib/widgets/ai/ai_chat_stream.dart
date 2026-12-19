@@ -160,7 +160,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (mounted && _scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 300),
@@ -325,6 +325,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     if (controller != null && !controller.isClosed) {
       await controller.close();
     }
+    if (!mounted || !context.mounted) return;
     _messageController = null;
 
     ref.read(aiChatProvider.notifier).loadHistoryEntry(entry);
@@ -343,6 +344,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     AiChatHistoryEntry entry,
   ) async {
     await ref.read(aiHistoryProvider.notifier).remove(entry.id);
+    if (!mounted) return;
 
     final currentSessionId = ref.read(aiChatProvider.notifier).currentSessionId;
     if (currentSessionId == entry.id) {
@@ -356,6 +358,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   Future<void> _confirmClearHistory(BuildContext context) async {
     await ref.read(aiHistoryProvider.notifier).clear();
+    if (!mounted) return;
     ref.read(aiChatProvider.notifier).clear();
     setState(() {
       _messageStream = null;

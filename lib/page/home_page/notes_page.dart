@@ -117,10 +117,10 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                     itemCount: data.length,
                     itemBuilder: (context, index) {
                       return bookNotesItem(
-                        book: data[index]['book']!,
-                        numberOfNotes: data[index]['numberOfNotes']!,
+                        book: data[index].book,
+                        numberOfNotes: data[index].numberOfNotes,
                         isMobile: isMobile,
-                        readingTime: data[index]['readingTime']!,
+                        readingTime: data[index].readingTime,
                       );
                     }),
               );
@@ -241,6 +241,7 @@ class NotesDetail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return ref.watch(notesPageCurrentBookProvider).when(
           data: (current) {
+            if (current == null) return NotesTips();
             return BookNotesPage(
                 isMobile: false,
                 book: current.book,

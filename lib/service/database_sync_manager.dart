@@ -1,6 +1,7 @@
 import 'dart:io' as io;
 import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/dao/database.dart';
+import 'package:anx_reader/service/sync/database_backup.dart';
 import 'package:anx_reader/service/sync/sync_client_base.dart';
 import 'package:anx_reader/utils/get_path/get_cache_dir.dart';
 import 'package:anx_reader/utils/get_path/databases_path.dart';
@@ -17,13 +18,12 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 /// Provides safe database download, validation and recovery mechanisms
 class DatabaseSyncManager {
   static const String _tempDbPrefix = 'temp_database_';
-  static const String _backupDbPrefix = 'backup_database_';
   static const int _maxBackupCount = 3;
 
   /// Safe database download
   ///
   /// Process:
-  /// 1. Download to cache temp file
+  /// 1. Download to a temporary file beside the local database
   /// 2. Validate database integrity
   /// 3. Backup current database
   /// 4. Atomic replace database
@@ -31,37 +31,52 @@ class DatabaseSyncManager {
   static Future<DatabaseSyncResult> safeDownloadDatabase({
     required SyncClientBase client,
     required String remoteDbFileName,
+    required Future<bool> Function() canReplace,
     void Function(int received, int total)? onProgress,
+  }) =>
+      _installDatabase(
+        prepare: (path) => client.downloadFile(
+          'anx/$remoteDbFileName',
+          path,
+          onProgress: onProgress,
+        ),
+        canReplace: canReplace,
+      );
+
+  static Future<DatabaseSyncResult> restoreBackup({
+    required String backupPath,
+    required Future<bool> Function() canReplace,
+  }) =>
+      _installDatabase(
+        prepare: (path) async {
+          // Validation can patch the SQLite header. Leave the backup untouched.
+          await io.File(backupPath).copy(path);
+        },
+        canReplace: canReplace,
+        allowEmpty: true,
+      );
+
+  static Future<DatabaseSyncResult> _installDatabase({
+    required Future<void> Function(String) prepare,
+    required Future<bool> Function() canReplace,
+    bool allowEmpty = false,
   }) async {
     final databasesPath = await getAnxDataBasesPath();
-    final cacheDir = AnxPlatform.isOhos
-        ? '${await getAnxDataBasesPath()}/cache'
-        : (await getAnxCacheDir()).path;
     final localDbPath = join(databasesPath, 'app_database.db');
 
     // Generate temp file name (use timestamp to ensure uniqueness)
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final tempDbName = '$_tempDbPrefix$timestamp.db';
-    final tempDbPath = join(cacheDir, tempDbName);
+    final tempDbPath = join(databasesPath, tempDbName);
 
     try {
-      AnxLog.info('DatabaseSync: Starting safe database download');
-      AnxLog.info('DatabaseSync: Remote file: $remoteDbFileName');
-      AnxLog.info('DatabaseSync: Temp file: $tempDbPath');
-
-      // Step 1: Download to temp file
-      await client.downloadFile(
-        'anx/$remoteDbFileName',
-        tempDbPath,
-        onProgress: onProgress,
-      );
-
-      AnxLog.info('DatabaseSync: Download completed, starting validation');
-
-      // Step 2: Validate downloaded database
-      final validationResult = await _validateDatabase(tempDbPath);
+      await prepare(tempDbPath);
+      if (!AnxPlatform.isOhos) {
+        await DBHelper.fixDatabaseHeader(tempDbPath);
+      }
+      final validationResult =
+          await _validateDatabase(tempDbPath, allowEmpty: allowEmpty);
       if (!validationResult.isValid) {
-        await _cleanupTempFile(tempDbPath);
         return DatabaseSyncResult.failure(
           'Database validation failed: ${validationResult.error}',
           DatabaseSyncFailureType.validationFailed,
@@ -71,18 +86,26 @@ class DatabaseSyncManager {
       AnxLog.info(
           'DatabaseSync: Validation passed, proceeding with replacement');
 
+      if (!await canReplace()) {
+        throw StateError('Database changed during download');
+      }
+
       // Step 3: Backup current database
       final backupPath = await _createBackup(localDbPath);
       AnxLog.info('DatabaseSync: Created backup at: $backupPath');
 
-      // Step 4: Atomic replace database
-      await _atomicReplaceDatabase(tempDbPath, localDbPath);
-
-      // Step 5: Validate replaced database
-      final finalValidation = await _validateDatabase(localDbPath);
-      if (!finalValidation.isValid) {
-        AnxLog.severe(
-            'DatabaseSync: Final validation failed, recovering from backup');
+      // Only roll back after the rename succeeds. A staging failure leaves
+      // the original intact, even when the disk is full.
+      await DBHelper.cleanupWalFiles(localDbPath);
+      await io.File(tempDbPath).rename(localDbPath);
+      try {
+        await DBHelper().database;
+        final finalValidation =
+            await _validateDatabase(localDbPath, allowEmpty: allowEmpty);
+        if (!finalValidation.isValid) {
+          throw StateError('Database failed final validation');
+        }
+      } catch (_) {
         await _recoverFromBackup(backupPath, localDbPath);
         return DatabaseSyncResult.failure(
           'Database replacement validation failed, recovered from backup',
@@ -92,25 +115,24 @@ class DatabaseSyncManager {
 
       // Step 6: Cleanup and maintain backups
       await _cleanupOldBackups();
-      await _cleanupTempFile(tempDbPath);
 
       AnxLog.info(
           'DatabaseSync: Safe database download completed successfully');
       return DatabaseSyncResult.success('Database synchronized successfully');
     } catch (e) {
-      AnxLog.severe('DatabaseSync: Error during safe download: $e');
-      await _cleanupTempFile(tempDbPath);
-
+      AnxLog.severe('DatabaseSync: Installation failed: ${e.runtimeType}');
       return DatabaseSyncResult.failure(
-        'Database sync failed: $e',
+        'Database sync failed: ${e.runtimeType}',
         DatabaseSyncFailureType.downloadFailed,
       );
+    } finally {
+      await _cleanupTempFile(tempDbPath);
     }
   }
 
   /// Validate database integrity
-  static Future<DatabaseValidationResult> _validateDatabase(
-      String dbPath) async {
+  static Future<DatabaseValidationResult> _validateDatabase(String dbPath,
+      {required bool allowEmpty}) async {
     try {
       // Check if file exists and is not empty
       final dbFile = io.File(dbPath);
@@ -123,13 +145,6 @@ class DatabaseSyncManager {
         // Database file should be at least 1KB
         return DatabaseValidationResult.invalid(
             'Database file too small: ${fileSize}B');
-      }
-
-      // First, ensure the database is converted from WAL mode to DELETE mode
-      // This is necessary because downloaded databases may be in WAL mode
-      // and SQLite can't open them properly without the WAL files
-      if (!AnxPlatform.isOhos) {
-        await DBHelper.fixDatabaseHeader(dbPath);
       }
 
       // Initialize FFI for desktop platforms
@@ -175,7 +190,7 @@ class DatabaseSyncManager {
             await db.rawQuery('SELECT COUNT(*) as count FROM tb_books');
         final count = bookCount.first['count'] as int;
 
-        if (count == 0) {
+        if (count == 0 && !allowEmpty) {
           return DatabaseValidationResult.invalid('Books table is empty');
         }
 
@@ -203,34 +218,25 @@ class DatabaseSyncManager {
   static Future<String> _createBackup(String localDbPath) async {
     final cacheDir = await getAnxCacheDir();
     final timestamp = DateTime.now().toIso8601String().replaceAll(':', '-');
-    final backupName = '$_backupDbPrefix$timestamp.db';
+    final backupName = '$databaseBackupPrefix$timestamp.db';
     final backupPath = join(cacheDir.path, backupName);
 
     // Ensure database is closed
     await DBHelper.close();
+    if (DBHelper.hasWalFiles(localDbPath)) {
+      throw StateError('Database still has uncommitted WAL data');
+    }
 
-    // Copy file
-    await io.File(localDbPath).copy(backupPath);
+    final stamp = DBHelper.getLatestModTime(localDbPath);
+    await copyDatabaseAtomically(io.File(localDbPath), backupPath);
+    // A local writer may have reopened the database while it was copied.
+    await DBHelper.close();
+    if (DBHelper.hasWalFiles(localDbPath) ||
+        stamp != DBHelper.getLatestModTime(localDbPath)) {
+      throw StateError('Database changed during backup');
+    }
 
     return backupPath;
-  }
-
-  /// Atomic replace database
-  static Future<void> _atomicReplaceDatabase(
-      String tempDbPath, String localDbPath) async {
-    // Ensure database is closed
-    await DBHelper.close();
-
-    // Clean up local WAL files before replacement
-    // This is critical on ALL platforms to avoid stale WAL/SHM files conflicting with the new DB
-    await DBHelper.cleanupWalFiles(localDbPath);
-
-    // Use file move operation for atomic replacement
-    final tempFile = io.File(tempDbPath);
-    await tempFile.copy(localDbPath);
-
-    // Re-initialize database
-    await DBHelper().initDB();
   }
 
   /// Recover database from backup
@@ -241,8 +247,8 @@ class DatabaseSyncManager {
       // Ensure clean state before recovery
       await DBHelper.cleanupWalFiles(localDbPath);
 
-      await io.File(backupPath).copy(localDbPath);
-      await DBHelper().initDB();
+      await copyDatabaseAtomically(io.File(backupPath), localDbPath);
+      await DBHelper().database;
 
       AnxLog.info(
           'DatabaseSync: Successfully recovered from backup: $backupPath');
@@ -269,11 +275,7 @@ class DatabaseSyncManager {
   static Future<void> _cleanupOldBackups() async {
     try {
       final cacheDir = await getAnxCacheDir();
-      final backupFiles = cacheDir
-          .listSync()
-          .where((file) => file.path.contains(_backupDbPrefix))
-          .cast<io.File>()
-          .toList();
+      final backupFiles = databaseBackups(cacheDir);
 
       // Sort by modification time, keep the latest ones
       backupFiles
@@ -350,12 +352,8 @@ class DatabaseSyncManager {
   static Future<List<String>> getAvailableBackups() async {
     try {
       final cacheDir = await getAnxCacheDir();
-      final backupFiles = cacheDir
-          .listSync()
-          .where((file) => file.path.contains(_backupDbPrefix))
-          .cast<io.File>()
-          .map((file) => file.path)
-          .toList();
+      final backupFiles =
+          databaseBackups(cacheDir).map((file) => file.path).toList();
 
       backupFiles.sort((a, b) => b.compareTo(a));
       return backupFiles;

@@ -8,9 +8,7 @@ Map<String, int> fontCache = {
   'zh': 2052,
 };
 
-String getFontNameFromFile(File file) {
-  Uint8List fontData = file.readAsBytesSync();
-
+String getFontName(File file, Uint8List fontData) {
   int? nameTableOffset = _getNameTableOffset(fontData);
 
   if (nameTableOffset == null) {

@@ -6,7 +6,6 @@ import 'package:anx_reader/utils/convert_string_to_uint8list.dart';
 import 'package:anx_reader/utils/save_file_to_download.dart';
 import 'package:csv/csv.dart';
 import 'package:fast_gbk/fast_gbk.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/service/notes/notes_json.dart';
@@ -19,11 +18,12 @@ Future<void> exportNotes(
   ExportType exportType, {
   bool mergeChapterHeadings = false,
 }) async {
-  BuildContext context = navigatorKey.currentContext!;
   if (notesList.isEmpty) {
     return;
   }
 
+  final context = navigatorKey.currentContext;
+  final l10n = context == null ? null : L10n.of(context);
   final groups = _groupNotesByChapter(notesList, mergeChapterHeadings);
 
   switch (exportType) {
@@ -32,7 +32,7 @@ Future<void> exportNotes(
       notes += groups.map(_formatPlainGroup).join('\n\n');
 
       await Clipboard.setData(ClipboardData(text: notes));
-      AnxToast.show(L10n.of(context).notesPageCopied);
+      if (l10n != null) AnxToast.show(l10n.notesPageCopied);
       break;
 
     case ExportType.md:
@@ -44,8 +44,8 @@ Future<void> exportNotes(
           fileName: '${book.title.replaceAll('\n', ' ')}.md',
           mimeType: 'text/markdown');
 
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
+      if (filePath != null && l10n != null) {
+        AnxToast.show('${l10n.notesPageExportedTo} $filePath');
       }
       break;
 
@@ -55,8 +55,8 @@ Future<void> exportNotes(
           bytes: convertStringToUint8List(notes),
           fileName: '${book.title}.txt',
           mimeType: 'text/plain');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
+      if (filePath != null && l10n != null) {
+        AnxToast.show('${l10n.notesPageExportedTo} $filePath');
       }
       break;
 
@@ -94,8 +94,8 @@ Future<void> exportNotes(
           bytes: Uint8List.fromList(gbk.encode(string)),
           fileName: '${book.title}.csv',
           mimeType: 'text/csv');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
+      if (filePath != null && l10n != null) {
+        AnxToast.show('${l10n.notesPageExportedTo} $filePath');
       }
       break;
 
@@ -105,8 +105,8 @@ Future<void> exportNotes(
           bytes: convertStringToUint8List(payload.encodePretty()),
           fileName: '${book.title.replaceAll('\n', ' ')}.notes.json',
           mimeType: 'application/json');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
+      if (filePath != null && l10n != null) {
+        AnxToast.show('${l10n.notesPageExportedTo} $filePath');
       }
       break;
   }

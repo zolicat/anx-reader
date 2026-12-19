@@ -1,8 +1,10 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/tts_providers.dart';
+import 'package:anx_reader/service/tts/bailian_voices.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
+import 'package:anx_reader/service/tts/qwen_tts_backend.dart';
 import 'package:anx_reader/service/tts/system_tts.dart';
 import 'package:anx_reader/service/tts/tts_factory.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
@@ -12,6 +14,7 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/service_config_form.dart';
+import 'package:anx_reader/widgets/settings/qwen_tts_form.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +31,7 @@ class NarrateSettings extends ConsumerStatefulWidget {
 class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     with SingleTickerProviderStateMixin {
   String? selectedVoiceModel;
+  String _voiceQuery = '';
   Map<String, List<TtsVoice>> groupedVoices = {};
   Set<String> expandedGroups = {};
   final ScrollController _scrollController = ScrollController();
@@ -124,7 +128,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     final serviceId = Prefs().ttsService;
     selectedVoiceModel =
         tts_svc.getTtsService(serviceId).provider.getSelectedVoice();
-    _testTextController.text = "Hello, this is a test.";
+    _testTextController.text =
+        serviceId == 'qwen' ? '你好，欢迎使用千问听书。' : 'Hello, this is a test.';
   }
 
   @override
@@ -298,6 +303,35 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     });
   }
 
+  Future<void> _toggleFavorite(String id) async {
+    await QwenTtsProvider.instance.toggleFavorite(id);
+    if (mounted) setState(() {});
+  }
+
+  Widget _favorites(QwenTtsProvider provider) {
+    final favorites = provider.favorites;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('收藏音色', style: TextStyle(fontWeight: FontWeight.bold)),
+        if (favorites.isEmpty)
+          const Text('点音色旁的星标即可收藏')
+        else
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final voice in favorites)
+              InputChip(
+                label: Text(voice.name),
+                selected: selectedVoiceModel == voice.shortName,
+                onSelected: (_) => _selectVoiceModel(voice.shortName),
+                deleteIcon: const Icon(Icons.star_rounded),
+                deleteButtonTooltipMessage: '取消收藏',
+                onDeleted: () => _toggleFavorite(voice.shortName),
+              ),
+          ]),
+      ]),
+    );
+  }
+
   IconData _getGenderIcon(String gender) {
     switch (gender.toLowerCase()) {
       case 'female':
@@ -335,6 +369,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     ref.listen(onlineTtsConfigProvider(ttsServiceId), (prev, next) {
       if (prev != next) {
         setState(() {
+          _voiceQuery = '';
           _showVoiceList = false;
           selectedVoiceModel = currentProvider.getSelectedVoice();
         });
@@ -371,6 +406,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         SettingsSection(
           title: Text(L10n.of(context).settingsNarrateTtsVoiceModels),
           tiles: [
+            if (currentProvider is QwenTtsProvider)
+              CustomSettingsTile(child: _favorites(currentProvider)),
             CustomSettingsTile(
               child: Padding(
                 padding: const EdgeInsets.all(8.0),
@@ -386,6 +423,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                             });
                             final voices =
                                 await ref.refresh(ttsVoicesProvider.future);
+                            if (!context.mounted) return;
                             if (selectedVoiceModel == null &&
                                 voices.isNotEmpty) {
                               final currentLocale =
@@ -436,6 +474,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
               value: 'system',
               child: Text(L10n.of(context).settingsNarrateSystemTts)),
           DropdownMenuItem(
+              value: 'qwen',
+              child: Text(tts_svc.TtsService.qwen.getLabel(context))),
+          DropdownMenuItem(
               value: 'aliyun',
               child: Text(L10n.of(context).settingsNarrateAliyunTts)),
           DropdownMenuItem(
@@ -450,7 +491,12 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
             await TtsHandler().switchTtsType(value);
             ref.read(ttsServiceProvider.notifier).setService(value);
 
+            if (value == 'qwen' &&
+                _testTextController.text == 'Hello, this is a test.') {
+              _testTextController.text = '你好，欢迎使用千问听书。';
+            }
             // Hide voice list when switching services, require manual fetch
+            _voiceQuery = '';
             _showVoiceList = false;
 
             // Sync selected voice model for the new service
@@ -469,6 +515,17 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     if (service == tts_svc.TtsService.system) return const SizedBox.shrink();
 
     final provider = service.provider;
+    if (service == tts_svc.TtsService.qwen) {
+      return QwenTtsForm(onModelChanged: () {
+        ref.invalidate(ttsVoicesProvider);
+        setState(() {
+          selectedVoiceModel = provider.getSelectedVoice();
+          _currentModelDetails = null;
+          _voiceQuery = '';
+          _showVoiceList = false;
+        });
+      });
+    }
     final configItems = provider.getConfigItems(context);
     if (configItems.isEmpty) return const SizedBox.shrink();
 
@@ -493,6 +550,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
   List<Widget> _buildVoiceListContent() {
     final voicesAsync = ref.watch(ttsVoicesProvider);
+    final bailian = ref.watch(ttsServiceProvider) == 'qwen';
 
     return voicesAsync.when(
       data: (voices) {
@@ -502,7 +560,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           ];
         }
 
-        _groupVoicesByLanguage(voices);
+        final matches =
+            bailian ? BailianVoices.search(voices, _voiceQuery) : voices;
+        _groupVoicesByLanguage(matches);
+        _currentModelLanguageGroup = null;
         _updateCurrentModelDetails(voices);
 
         return [
@@ -529,6 +590,19 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           ),
           _buildCurrentModelSection(),
           Divider(thickness: 4, color: Theme.of(context).colorScheme.surface),
+          if (bailian)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: TextField(
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: '搜索音色名称或特点，如龙小诚、磁性',
+                  suffixText: '${matches.length} / ${voices.length}',
+                ),
+                onChanged: (value) => setState(() => _voiceQuery = value),
+              ),
+            ),
+          if (matches.isEmpty) const Center(child: Text('没有匹配的音色')),
           ..._buildVoiceModelList(),
         ];
       },
@@ -632,6 +706,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
   List<Widget> _buildVoiceModelList() {
     List<Widget> voiceModelList = [];
+    final favorites = ref.watch(ttsServiceProvider) == 'qwen'
+        ? QwenTtsProvider.instance.favoriteIds
+        : null;
 
     String currentLangCode = getCurrentLanguageCode();
     String currentLangName = _getLanguageNameFromLocale(currentLangCode);
@@ -646,6 +723,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     for (var language in sortedEntries) {
       String languageName = language.key;
       List<TtsVoice> voicesInLanguage = language.value;
+      final expanded = _voiceQuery.trim().isNotEmpty ||
+          expandedGroups.contains(languageName);
 
       // Assign key for auto-scroll
       final GlobalKey key =
@@ -657,25 +736,28 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
             FilledContainer(
               radius: 5,
               key: key,
-              child: ListTile(
-                title: Text(
-                  languageName,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    color: Theme.of(context).colorScheme.onSurface,
+              child: Material(
+                type: MaterialType.transparency,
+                child: ListTile(
+                  title: Text(
+                    languageName,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
                   ),
+                  trailing: Icon(
+                    expanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  onTap: () => _toggleGroup(languageName),
                 ),
-                trailing: Icon(
-                  expandedGroups.contains(languageName)
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                onTap: () => _toggleGroup(languageName),
               ),
             ),
-            if (expandedGroups.contains(languageName))
+            if (expanded)
               ...voicesInLanguage.map((voice) {
                 String shortName = voice.shortName;
                 String friendlyName = voice.name;
@@ -696,9 +778,11 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     : '$localizationedGender · ${voice.locale}';
 
                 return AnimatedBuilder(
+                  key: ValueKey(voice),
                   animation: _highlightAnimation,
                   builder: (context, child) {
-                    return Container(
+                    return Material(
+                      animationDuration: Duration.zero,
                       color: isHighlighted
                           ? _highlightAnimation.value
                           : Colors.transparent,
@@ -722,10 +806,23 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                       ),
                     ),
                     subtitle: Text(subtitle),
-                    trailing: isSelected
-                        ? Icon(Icons.check,
-                            color: Theme.of(context).primaryColor)
-                        : null,
+                    trailing: favorites != null
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (isSelected) const Icon(Icons.check),
+                            IconButton(
+                              tooltip: favorites.contains(shortName)
+                                  ? '取消收藏'
+                                  : '收藏音色',
+                              icon: Icon(favorites.contains(shortName)
+                                  ? Icons.star_rounded
+                                  : Icons.star_border_rounded),
+                              onPressed: () => _toggleFavorite(shortName),
+                            ),
+                          ])
+                        : isSelected
+                            ? Icon(Icons.check,
+                                color: Theme.of(context).primaryColor)
+                            : null,
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,

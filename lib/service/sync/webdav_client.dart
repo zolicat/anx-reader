@@ -1,4 +1,6 @@
 import 'dart:io' as io;
+import 'dart:math';
+import 'package:anx_reader/service/sync/remote_revision.dart';
 
 import 'package:anx_reader/models/remote_file.dart';
 import 'package:anx_reader/service/sync/sync_client_base.dart';
@@ -10,6 +12,15 @@ import 'package:dio/io.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart';
+
+// Only fixed stage descriptions and numeric HTTP status codes may reach logs.
+class SyncPublishFailure implements Exception {
+  const SyncPublishFailure(this.stage, [this.status]);
+  final String stage;
+  final int? status;
+  @override
+  String toString() => status == null ? stage : '$stage (HTTP $status)';
+}
 
 class WebdavClient extends SyncClientBase {
   late Client _client;
@@ -28,7 +39,10 @@ class WebdavClient extends SyncClientBase {
     _initClient();
   }
 
+  bool _conditionalPut = false;
+
   void _initClient() {
+    _conditionalPut = false;
     _client = newClient(
       _config['url'],
       user: _config['username'],
@@ -39,7 +53,9 @@ class WebdavClient extends SyncClientBase {
         'accept-charset': 'utf-8',
         'Content-Type': 'application/octet-stream'
       })
-      ..setConnectTimeout(8000);
+      ..setConnectTimeout(8000)
+      ..setSendTimeout(60000)
+      ..setReceiveTimeout(60000);
 
     // Apply opt-in custom CA / self-signed trust to the WebDAV Dio client.
     // HttpOverrides covers most HttpClient usage; set adapter explicitly too.
@@ -177,13 +193,152 @@ class WebdavClient extends SyncClientBase {
 
   @override
   Future<RemoteFile?> readProps(String path) async {
-    RemoteFile? file;
     try {
-      file = (await _client.readProps(path)).toRemoteFile();
-    } catch (e) {
-      return null;
+      return (await _client.readProps(_safeEncodePath(path))).toRemoteFile();
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 404) return null;
+      rethrow;
     }
-    return file;
+  }
+
+  // Some DAV servers refuse MOVE over an existing file, but enforce
+  // If-Match using the exact unquoted ETag returned by PROPFIND.
+  static final _bareTag = RegExp(r'^[A-Za-z0-9._-]+$');
+
+  Future<int?> _putIfMatch(String path, String tag, Stream<List<int>> bytes,
+      int length, void Function(int, int)? onProgress) async {
+    final response = await _client.c.req<void>(
+        _client, 'PUT', _safeEncodePath(path),
+        data: bytes, onSendProgress: onProgress, optionsHandler: (options) {
+      options.headers!['content-length'] = length;
+      options.headers!['if-match'] = tag;
+    });
+    return response.statusCode;
+  }
+
+  Future<RemoteFile> _replaceMatching(
+      String snapshot,
+      String path,
+      RemoteFile expected,
+      int length,
+      void Function(int, int)? progress) async {
+    if (!sameRemote(expected, await readProps(path))) {
+      throw const SyncPublishFailure('云端数据库已经变化，请重新同步');
+    }
+    final status = await _putIfMatch(
+        path, expected.eTag!, io.File(snapshot).openRead(), length, progress);
+    if (status == 412) {
+      throw const SyncPublishFailure('云端版本不匹配，已停止覆盖', 412);
+    }
+    if (status != 200 && status != 204) {
+      throw SyncPublishFailure('WebDAV 条件更新失败', status);
+    }
+    final result = await readProps(path);
+    if (result == null ||
+        result.size != length ||
+        result.mTime == null ||
+        !_bareTag.hasMatch(result.eTag ?? '')) {
+      throw const SyncPublishFailure('云端数据库更新后校验失败');
+    }
+    // The database and file directories may have different DAV policies.
+    if (!path.startsWith('anx/data/')) _conditionalPut = true;
+    return result;
+  }
+
+  @override
+  Future<RemoteFile> publishFile(
+      String snapshot, String path, RemoteFile? expected,
+      {void Function(int, int)? onProgress}) async {
+    final length = await io.File(snapshot).length();
+    if (length == 0) throw const SyncPublishFailure('本地文件为空');
+    if (_conditionalPut &&
+        !path.startsWith('anx/data/') &&
+        expected != null &&
+        _bareTag.hasMatch(expected.eTag ?? '')) {
+      return _replaceMatching(snapshot, path, expected, length, onProgress);
+    }
+    final temp =
+        '$path.pending-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 31)}';
+    var moved = false;
+    var staged = false;
+    try {
+      if (expected == null) {
+        await uploadFile(snapshot, temp,
+            replace: false, onProgress: onProgress);
+      } else {
+        // Existing database metadata already proved the directory exists
+        // and authenticated the session. Avoid OPTIONS + MKCOL per update.
+        final result = await _client.c.req<void>(
+            _client, 'PUT', _safeEncodePath(temp),
+            data: io.File(snapshot).openRead(),
+            onSendProgress: onProgress, optionsHandler: (options) {
+          options.headers!['content-length'] = length;
+          options.headers!['if-none-match'] = '*';
+        });
+        if (![200, 201, 204].contains(result.statusCode)) {
+          // A full server can leave a partial temporary object. Never
+          // delete a pre-existing destination after a failed precondition.
+          staged = result.statusCode == 507;
+          throw SyncPublishFailure('上传临时文件失败', result.statusCode);
+        }
+      }
+      staged = true;
+      if ((await readProps(temp))?.size != length) {
+        throw const SyncPublishFailure('临时文件大小校验失败');
+      }
+      if (!sameRemote(expected, await readProps(path))) {
+        throw const SyncPublishFailure('上传期间云端数据库发生变化，请重新同步');
+      }
+      // Use a tagged If condition on the destination, not the MOVE source.
+      final root = _client.uri.replaceFirst(RegExp(r'/+$'), '');
+      final target = Uri.parse('$root/${_safeEncodePath(path)}')
+          .replace(userInfo: '')
+          .toString();
+      final tag = expected?.eTag;
+      final response = await _client.c.req<void>(
+        _client,
+        'MOVE',
+        _safeEncodePath(temp),
+        optionsHandler: (options) {
+          options.headers!['destination'] = target;
+          options.headers!['overwrite'] = expected == null ? 'F' : 'T';
+          if (tag != null && RegExp(r'^(W/)?"[^"\r\n]*"$').hasMatch(tag)) {
+            options.headers!['if'] = '<$target> ([$tag])';
+          }
+        },
+      );
+      if (response.statusCode == 409 &&
+          expected != null &&
+          _bareTag.hasMatch(tag ?? '')) {
+        // Prove that a stale condition fails on our disposable object.
+        // Never fall back to an unconditional write or delete the database.
+        final stale = 'anx-stale-${Random.secure().nextInt(1 << 31)}';
+        final status =
+            await _putIfMatch(temp, stale, Stream.value([0]), 1, null);
+        if (status != 412) {
+          throw SyncPublishFailure('服务器未确认版本保护，已停止同步', status);
+        }
+        return await _replaceMatching(
+            snapshot, path, expected, length, onProgress);
+      }
+      if (response.statusCode != 201 && response.statusCode != 204) {
+        throw SyncPublishFailure('WebDAV MOVE 失败', response.statusCode);
+      }
+      moved = true;
+      final result = await readProps(path);
+      if (result == null || result.size != length || result.mTime == null) {
+        throw const SyncPublishFailure('云端数据库发布后校验失败');
+      }
+      return result;
+    } finally {
+      if (staged && !moved) {
+        try {
+          await remove(_safeEncodePath(temp));
+        } catch (_) {
+          AnxLog.warning('Could not remove staged database');
+        }
+      }
+    }
   }
 
   @override
@@ -199,14 +354,7 @@ class WebdavClient extends SyncClientBase {
     void Function(int sent, int total)? onProgress,
     CancelToken? cancelToken,
   }) async {
-    if (replace) {
-      try {
-        await remove(_safeEncodePath(remotePath));
-      } catch (e) {
-        AnxLog.severe('Failed to remove file\n$e');
-      }
-    }
-
+    // PUT replaces files directly. Never delete the last copy before upload.
     await _client.writeFromFile(
       localPath,
       _safeEncodePath(remotePath),

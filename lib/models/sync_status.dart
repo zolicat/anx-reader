@@ -4,11 +4,11 @@ part 'sync_status.freezed.dart';
 @freezed
 abstract class SyncStatusModel with _$SyncStatusModel {
   const factory SyncStatusModel({
-    required List<int> localOnly,
-    required List<int> remoteOnly,
-    required List<int> both,
-    required List<int> nonExistent,
-    required List<int> downloading,
-    required List<int> uploading,
+    required Set<int> localOnly,
+    required Set<int> remoteOnly,
+    required Set<int> both,
+    required Set<int> nonExistent,
+    required Set<int> downloading,
+    required Set<int> uploading,
   }) = _SyncStatusModel;
 }

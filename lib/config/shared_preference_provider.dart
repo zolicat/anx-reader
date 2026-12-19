@@ -50,9 +50,25 @@ const int prefsBackupSchemaVersion = 1;
 const String _prefsBackupEntryTypeKey = 'type';
 const String _prefsBackupEntryValueKey = 'value';
 
+const sourceAccountsKey = 'sources.localAccounts.v1';
+const sourceCatalogsKey = 'sources.searchCatalogs.v1';
+const sourceLocalPrefix = 'sources.local.';
+bool _localOnly(String key) =>
+    key.startsWith('sources.') ||
+    key == 'aiProviders' ||
+    key.startsWith('aiConfig_') ||
+    key.startsWith('onlineTtsConfig_') ||
+    key.startsWith('translateServiceConfig_') ||
+    SyncProtocol.values.any((protocol) => key == '${protocol.name}Info');
+
 const Set<String> _prefsImportSkipKeys = {
   'iapPurchaseStatus',
   'iapLastCheckTime',
+  'readingSyncPending',
+  'fileSyncPending',
+  'shopSyncPending',
+  'lastRemoteETag',
+  'lastSyncedLocalTime',
 };
 
 class Prefs extends ChangeNotifier {
@@ -124,6 +140,7 @@ class Prefs extends ChangeNotifier {
       prefsBackupVersionKey: prefsBackupSchemaVersion,
     };
     for (final String key in prefs.getKeys()) {
+      if (_localOnly(key)) continue;
       final Object? value = prefs.get(key);
       final Map<String, Object?>? encoded = encodePrefsBackupEntry(value);
       if (encoded != null) {
@@ -136,7 +153,9 @@ class Prefs extends ChangeNotifier {
   Future<void> applyPrefsBackupMap(Map<String, dynamic> backup) async {
     for (final MapEntry<String, dynamic> entry in backup.entries) {
       final String key = entry.key;
-      if (key == prefsBackupVersionKey || _prefsImportSkipKeys.contains(key)) {
+      if (key == prefsBackupVersionKey ||
+          _localOnly(key) ||
+          _prefsImportSkipKeys.contains(key)) {
         continue;
       }
       final dynamic entryValue = entry.value;
@@ -172,7 +191,7 @@ class Prefs extends ChangeNotifier {
   }
 
   Color get themeColor {
-    int colorValue = prefs.getInt('themeColor') ?? Colors.blue.value;
+    int colorValue = prefs.getInt('themeColor') ?? Colors.blue.toARGB32();
     return Color(colorValue);
   }
 

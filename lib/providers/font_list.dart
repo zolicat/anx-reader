@@ -26,27 +26,28 @@ class FontList extends _$FontList {
       ),
     ];
 
-    for (int i = 0; i < fontDir.listSync().length; i++) {
-      File element = fontDir.listSync()[i] as File;
-      fontList.add(FontModel(
-        label: getFontNameFromFile(element),
-        name: 'customFont$i',
-        path: element.path.split(Platform.pathSeparator).last,
-      ));
-    }
-    for (var font in fontList) {
-      if (font.path.isEmpty) {
+    await for (final element in fontDir.list(followLinks: false)) {
+      if (element is! File) continue;
+      final name = element.path.split(Platform.pathSeparator).last;
+      if (!RegExp(r'\.(otf|ttf|ttc|woff2?)$', caseSensitive: false)
+          .hasMatch(name)) {
         continue;
       }
-
-      final fontLoader = FontLoader(font.path);
-      final fontData =
-          await File(getFontDir().path + Platform.pathSeparator + font.path)
-              .readAsBytes();
-
-      fontLoader.addFont(Future.value(fontData.buffer.asByteData()));
-
-      await fontLoader.load();
+      try {
+        final bytes = await element.readAsBytes();
+        final label = getFontName(element, bytes);
+        final loader = FontLoader(name);
+        loader.addFont(Future.value(bytes.buffer.asByteData()));
+        await loader.load();
+        fontList.add(FontModel(
+            label: label,
+            name: 'customFont${fontList.length - 1}',
+            path: name));
+      } on FileSystemException {
+        continue;
+      } on RangeError {
+        continue;
+      }
     }
     return fontList;
   }

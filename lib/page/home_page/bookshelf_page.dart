@@ -14,10 +14,7 @@ import 'package:anx_reader/providers/book_filters.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/page/search/search_page.dart';
-import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/color/hash_color.dart';
-import 'package:anx_reader/utils/platform_utils.dart';
-import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_bottom_sheet.dart';
 import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
@@ -28,16 +25,16 @@ import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/tips/bookshelf_tips.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:anx_reader/utils/toast/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_reorderable_grid_view/widgets/custom_draggable.dart';
 import 'package:flutter_reorderable_grid_view/widgets/reorderable_builder.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
-import 'package:path/path.dart' as p;
 
 class BookshelfPage extends ConsumerStatefulWidget {
-  const BookshelfPage({super.key, this.controller});
+  const BookshelfPage(
+      {super.key, this.controller, required this.onManageSources});
+  final VoidCallback onManageSources;
   final ScrollController? controller;
 
   @override
@@ -61,51 +58,21 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
     super.dispose();
   }
 
-  Future<File> _copyToTempFile({
-    required String sourcePath,
-    required String fileName,
-  }) async {
-    final tempDir = await getAnxTempDir();
-    final targetPath = p.join(tempDir.path, fileName);
-    final targetFile = File(targetPath);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
-    }
-    return File(sourcePath).copy(targetPath);
-  }
-
-  Future<void> _importBook() async {
-    FilePickerResult? result;
-    try {
-      result = await FilePicker.platform.pickFiles(
-        type: FileType.any,
-        allowMultiple: true,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      AnxToast.show(L10n.of(context).filePickerFailed(e.toString()));
-      return;
-    }
+  static Future<void> pickBooks(BuildContext context, WidgetRef ref) async {
+    FilePickerResult? result = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      allowMultiple: true,
+    );
 
     if (result == null) {
       return;
     }
 
-    List<PlatformFile> files = result.files;
-    AnxLog.info('importBook files: ${files.toString()}');
-    List<File> fileList = [];
-    // FilePicker on Windows will return files with original path,
-    // but on Android it will return files with temporary path.
-    // So we need to save the files to the temp directory.
-    if (!AnxPlatform.isAndroid) {
-      fileList = await Future.wait(files.map((file) async {
-        return _copyToTempFile(sourcePath: file.path!, fileName: file.name);
-      }).toList());
-    } else {
-      fileList = files.map((file) => File(file.path!)).toList();
+    final files =
+        result.paths.whereType<String>().map((path) => File(path)).toList();
+    if (context.mounted && files.isNotEmpty) {
+      await importBookList(files, context, ref);
     }
-
-    importBookList(fileList, context, ref);
   }
 
   @override
@@ -482,17 +449,11 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
         Expanded(
           child: DropTarget(
             onDragDone: (detail) async {
-              List<File> files = [];
-              for (var file in detail.files) {
-                files.add(await _copyToTempFile(
-                  sourcePath: file.path,
-                  fileName: file.name,
-                ));
-              }
-              importBookList(files, context, ref);
+              final files = detail.files.map((f) => File(f.path)).toList();
               setState(() {
                 _dragging = false;
               });
+              if (files.isNotEmpty) await importBookList(files, context, ref);
             },
             onDragEntered: (detail) {
               setState(() {
@@ -570,8 +531,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
       actions: [
         const SyncButton(),
         IconButton(
+          tooltip: L10n.of(context).findManage,
+          icon: const Icon(Icons.travel_explore_rounded),
+          onPressed: widget.onManageSources,
+        ),
+        IconButton(
           icon: const Icon(Icons.add),
-          onPressed: _importBook,
+          onPressed: () => pickBooks(context, ref),
         ),
         IconButton(
             icon: const Icon(Icons.sort),

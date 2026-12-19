@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
@@ -78,9 +80,16 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   @override
-  Future<void> play() async {
+  Future<void> play() => _play();
+
+  int _playRequest = 0;
+
+  Future<void> _play({String? positionedText}) async {
+    final request = ++_playRequest;
     final session = await AudioSession.instance;
-    if (await session.setActive(true)) {
+    final active = await session.setActive(true);
+    if (request != _playRequest || epubPlayerKey.currentState == null) return;
+    if (active) {
       playbackState.add(playbackState.value.copyWith(
         controls: [MediaControl.pause, MediaControl.stop],
         processingState: AudioProcessingState.ready,
@@ -120,7 +129,15 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       await tts.resume();
     } else {
       tts.updateTtsState(TtsStateEnum.playing);
-      await tts.speak();
+      await tts.speak(content: positionedText);
+      if (tts.ttsStateNotifier.value == TtsStateEnum.stopped &&
+          playbackState.value.playing) {
+        playbackState.add(playbackState.value.copyWith(
+          controls: [],
+          processingState: AudioProcessingState.idle,
+          playing: false,
+        ));
+      }
     }
   }
 
@@ -139,6 +156,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> stop() async {
+    _playRequest++;
     playbackState.add(playbackState.value.copyWith(
       controls: [],
       queueIndex: null,
@@ -161,12 +179,31 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await playPrevious();
   }
 
-  Future<void> playPrevious() async {
-    await tts.prev();
-  }
+  bool _moving = false;
 
-  Future<void> playNext() async {
-    await tts.next();
+  Future<void> playPrevious() => moveTo(epubPlayerKey.currentState?.ttsPrev);
+
+  Future<void> playNext() => moveTo(epubPlayerKey.currentState?.ttsNext);
+
+  Future<void> moveTo(Future<String> Function()? move) async {
+    if (move == null || _moving) return;
+    _moving = true;
+    final request = ++_playRequest;
+    try {
+      await tts.stop();
+      if (request != _playRequest) return;
+      final text = await move();
+      if (request != _playRequest) return;
+      if (text.isEmpty) {
+        await stop();
+        return;
+      }
+      // Playback completes only when stopped. Release navigation as soon
+      // as the cursor is positioned so subsequent skips remain available.
+      unawaited(_play(positionedText: text));
+    } finally {
+      _moving = false;
+    }
   }
 
   ValueNotifier<TtsStateEnum> get ttsStateNotifier => tts.ttsStateNotifier;

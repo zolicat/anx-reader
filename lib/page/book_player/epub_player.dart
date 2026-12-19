@@ -22,7 +22,7 @@ import 'package:anx_reader/models/toc_item.dart';
 import 'package:anx_reader/page/book_player/image_viewer.dart';
 import 'package:anx_reader/page/home_page.dart';
 import 'package:anx_reader/page/reading_page.dart';
-import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/book_toc.dart';
 import 'package:anx_reader/providers/bookmark.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
@@ -346,42 +346,35 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute("clearSearch()");
   }
 
-  Future<void> initTts({String? fromCfi}) async {
-    if (fromCfi != null && fromCfi.isNotEmpty) {
-      await webViewController.execute("window.ttsFromCfi('$fromCfi')");
-    } else {
-      await webViewController.execute("window.ttsHere()");
-    }
+  Future<String> initTts({String? fromCfi}) async {
+    final result = await webViewController.callAsyncJavaScript(
+      functionBody: fromCfi != null && fromCfi.isNotEmpty
+          ? 'return await window.ttsFromCfi(${jsonEncode(fromCfi)})'
+          : 'return await window.ttsHere()',
+    );
+    return result.value as String? ?? '';
   }
 
   void ttsStop() => webViewController.execute("ttsStop()");
 
-  Future<String> ttsNext() async => _jsString(
-        await webViewController.callAsyncJavaScript(
-          functionBody: "return await ttsNext()",
-        ),
-      );
+  Future<String> _moveTts(String functionBody) async {
+    if (!mounted) return '';
+    final result = await webViewController.callAsyncJavaScript(
+      functionBody: functionBody,
+    );
+    final text = result.value;
+    return mounted && text is String ? text : '';
+  }
 
-  Future<String> ttsPrev() async => _jsString(
-        await webViewController.callAsyncJavaScript(
-          functionBody: "return await ttsPrev()",
-        ),
-      );
+  Future<String> ttsNext() => _moveTts('return await ttsNext()');
 
-  Future<String> ttsPrevSection() async => _jsString(
-        await webViewController.callAsyncJavaScript(
-          functionBody: "return await ttsPrevSection()",
-        ),
-      );
+  Future<String> ttsPrev() => _moveTts('return await ttsPrev()');
 
-  Future<String> ttsNextSection() async => _jsString(
-        await webViewController.callAsyncJavaScript(
-          functionBody: "return await ttsNextSection()",
-        ),
-      );
+  Future<String> ttsPrevSection() => _moveTts('return await ttsPrevSection()');
 
-  Future<String> ttsPrepare() async =>
-      (await webViewController.evaluate("ttsPrepare()"));
+  Future<String> ttsNextSection() => _moveTts('return await ttsNextSection()');
+
+  Future<String> ttsPrepare() => _moveTts('return ttsPrepare()');
 
   TtsSentence? _parseTtsSentence(dynamic value) {
     if (value is Map<dynamic, dynamic>) {
@@ -426,8 +419,6 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     return _parseTtsSentences(result.value);
   }
 
-  String _jsString(EpubJavaScriptResult result) =>
-      result.value?.toString() ?? '';
 
   Future<void> ttsHighlightByCfi(String cfi) async {
     await webViewController.callAsyncJavaScript(
@@ -665,18 +656,24 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         handlerName: 'onRelocated',
         callback: (args) {
           Map<String, dynamic> location = args[0];
-          if (cfi == location['cfi']) return;
-          // if (chapterHref != location['chapterHref']) {
-          //   refreshToc();
-          // }
+          final nextCfi = location['cfi'] as String? ?? '';
+          final nextPage = location['chapterCurrentPage'] as int? ?? 0;
+          final nextTotal = location['chapterTotalPages'] as int? ?? 0;
+          final moved = cfi != nextCfi;
+          if (!moved &&
+              chapterCurrentPage == nextPage &&
+              chapterTotalPages == nextTotal) {
+            return;
+          }
+          final previousPercentage = percentage;
           setState(() {
-            cfi = location['cfi'] ?? '';
+            cfi = nextCfi;
             percentage =
                 double.tryParse(location['percentage'].toString()) ?? 0.0;
             chapterTitle = location['chapterTitle'] ?? '';
             chapterHref = location['chapterHref'] ?? '';
-            chapterCurrentPage = location['chapterCurrentPage'] ?? 0;
-            chapterTotalPages = location['chapterTotalPages'] ?? 0;
+            chapterCurrentPage = nextPage;
+            chapterTotalPages = nextTotal;
             bookmarkExists = location['bookmark']['exists'] ?? false;
             bookmarkCfi = location['bookmark']['cfi'] ?? '';
             writingMode =
@@ -691,8 +688,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
                 chapterTotalPages: chapterTotalPages,
               );
           widget.updateParent();
-          saveReadingProgress();
-          readingPageKey.currentState?.resetAwakeTimer();
+          if (moved || previousPercentage != percentage) saveReadingProgress();
+          if (moved) readingPageKey.currentState?.resetAwakeTimer();
         });
     controller.addJavaScriptHandler(
         handlerName: 'onClick',
@@ -769,8 +766,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
               } else {
                 audioHandler.play();
               }
-              return;
             }
+            return;
           }
 
           int id = annotation['annotation']['id'];
@@ -980,7 +977,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       _animation =
           Tween<double>(begin: 1.0, end: 0.0).animate(_animationController!);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _animationController!.forward();
+        if (mounted) _animationController!.forward();
       });
     }
     super.initState();
@@ -991,22 +988,23 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     super.didChangeDependencies();
   }
 
-  Future<void> saveReadingProgress() async {
-    if (cfi == '' || widget.cfi != null) return;
-    Book book = widget.book;
-    book.lastReadPosition = cfi;
-    book.readingPercentage = percentage;
-    await bookDao.updateBook(book);
-    if (mounted) {
-      ref.read(bookListProvider.notifier).refresh();
-    }
+  void saveReadingProgress() {
+    if (cfi.isEmpty || widget.cfi != null) return;
+    final book = widget.book;
+    final position = book.lastReadPosition = cfi;
+    final progress = book.readingPercentage = percentage;
+    final time = book.updateTime = DateTime.now();
+    final id = book.id;
+    ref.read(syncProvider.notifier).reading.save(
+          () => bookDao.updatePosition(id, position, progress, time),
+        );
   }
 
   @override
   void dispose() {
+    styleTimer?.cancel();
     _scrollDebounceTimer?.cancel();
     _animationController?.dispose();
-    saveReadingProgress();
     removeOverlay();
     super.dispose();
   }

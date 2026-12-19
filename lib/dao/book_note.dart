@@ -1,5 +1,8 @@
 import 'package:anx_reader/dao/base_dao.dart';
+import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
+
+typedef BookNoteSummary = ({Book book, int numberOfNotes, int readingTime});
 
 class BookNoteDao extends BaseDao {
   BookNoteDao();
@@ -79,14 +82,33 @@ class BookNoteDao extends BaseDao {
     return note;
   }
 
-  Future<List<Map<String, int>>> selectAllBookIdAndNotes() async {
+  Future<List<BookNoteSummary>> selectBookNoteSummaries() {
     return rawQueryList(
-      'SELECT book_id, COUNT(id) AS number_of_notes FROM $table WHERE $_typeFilter GROUP BY book_id ORDER BY number_of_notes DESC',
-      mapper: (row) => <String, int>{
-        'bookId': row['book_id'] as int? ?? 0,
-        'numberOfNotes': row['number_of_notes'] as int? ?? 0,
+      '''
+      WITH counts AS (
+        SELECT book_id, COUNT(id) AS number_of_notes FROM $table
+        WHERE $_typeFilter AND book_id != 0 GROUP BY book_id
+      ), times AS (
+        SELECT book_id, SUM(reading_time) AS total FROM tb_reading_time
+        GROUP BY book_id
+      )
+      SELECT b.*, counts.book_id AS note_book_id, counts.number_of_notes,
+             COALESCE(times.total, 0) AS total_reading_time
+      FROM counts LEFT JOIN tb_books b ON b.id = counts.book_id
+      LEFT JOIN times ON times.book_id = counts.book_id
+      ORDER BY counts.number_of_notes DESC, counts.book_id DESC
+      ''',
+      mapper: (row) {
+        if (row['id'] == null) {
+          throw StateError("Book with id ${row['note_book_id']} not found");
+        }
+        return (
+          book: Book.fromDb(row),
+          numberOfNotes: row['number_of_notes'] as int,
+          readingTime: row['total_reading_time'] as int,
+        );
       },
-    ).then((rows) => rows.where((element) => element['bookId'] != 0).toList());
+    );
   }
 
   Future<Map<String, int>> selectNumberOfNotesAndBooks() async {
@@ -124,20 +146,75 @@ class BookNoteDao extends BaseDao {
     DateTime? to,
     int? limit,
     List<String>? types,
-  }) async {
+  }) =>
+      _searchNotes(
+        keyword: keyword,
+        bookId: bookId,
+        from: from,
+        to: to,
+        limit: limit,
+        types: types,
+        mapper: BookNote.fromDb,
+      );
+
+  Future<List<({int id, int bookId})>> searchNoteIds(
+    String keyword, {
+    int? bookId,
+    DateTime? from,
+    DateTime? to,
+    int? limit,
+  }) =>
+      _searchNotes(
+        keyword: keyword,
+        bookId: bookId,
+        from: from,
+        to: to,
+        limit: limit,
+        columns: const ['id', 'book_id'],
+        activeBooksOnly: true,
+        mapper: (row) => (id: row['id'] as int, bookId: row['book_id'] as int),
+      );
+
+  Future<List<BookNote>> selectNotesByIds(List<int> ids) {
+    if (ids.isEmpty) return Future.value(const []);
+    return queryList(
+      table,
+      mapper: BookNote.fromDb,
+      where: "id IN (${List.filled(ids.length, '?').join(',')})",
+      whereArgs: ids,
+    );
+  }
+
+  Future<List<T>> _searchNotes<T>({
+    String? keyword,
+    int? bookId,
+    DateTime? from,
+    DateTime? to,
+    int? limit,
+    List<String>? types,
+    List<String>? columns,
+    bool activeBooksOnly = false,
+    required RowMapper<T> mapper,
+  }) {
     final where = <String>[];
     final whereArgs = <Object?>[];
     final query = keyword?.trim();
+    if (activeBooksOnly) {
+      where.add(
+          'EXISTS (SELECT 1 FROM tb_books b WHERE b.id = $table.book_id AND b.is_deleted = 0)');
+    }
 
     // Filter by types (defaults to annotation types if not specified)
     final filterTypes = types ?? annotationTypes;
     if (filterTypes.isNotEmpty) {
-      where.add("type IN ('${filterTypes.join("', '")}')");
+      where.add("type IN (${List.filled(filterTypes.length, '?').join(',')})");
+      whereArgs.addAll(filterTypes);
     }
 
     if (query != null && query.isNotEmpty) {
-      where.add('(content LIKE ? OR reader_note LIKE ? OR chapter LIKE ?)');
-      final pattern = '%$query%';
+      where.add(
+          "(content LIKE ? ESCAPE '!' OR reader_note LIKE ? ESCAPE '!' OR chapter LIKE ? ESCAPE '!')");
+      final pattern = containsPattern(query);
       whereArgs.addAll([pattern, pattern, pattern]);
     }
 
@@ -158,10 +235,11 @@ class BookNoteDao extends BaseDao {
 
     return queryList(
       table,
-      mapper: BookNote.fromDb,
+      mapper: mapper,
+      columns: columns,
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
-      orderBy: 'update_time DESC',
+      orderBy: 'update_time DESC, id ASC',
       limit: limit,
     );
   }

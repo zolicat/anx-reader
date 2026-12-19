@@ -32,15 +32,11 @@ class _BookFolderState extends ConsumerState<BookFolder> {
     final folderStyle = context.watch<Prefs>().bookshelfFolderStyle;
 
     void onAcceptBook(DragTargetDetails<Book> details) {
-      int targetGroupId;
-      if (widget.books.first.groupId == 0) {
-        ref.read(bookListProvider.notifier).updateBook(
-            widget.books.first.copyWith(groupId: widget.books.first.id));
-        targetGroupId = widget.books.first.id;
-      } else {
-        targetGroupId = widget.books.first.groupId;
-      }
-      ref.read(bookListProvider.notifier).moveBook(details.data, targetGroupId);
+      final target = widget.books.first;
+      final create = target.groupId == 0;
+      ref.read(bookListProvider.notifier).moveBook(
+          details.data, create ? target.id : target.groupId,
+          target: create ? target : null);
     }
 
     Widget scaleTransition(Widget child) {

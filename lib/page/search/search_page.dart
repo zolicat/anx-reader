@@ -3,7 +3,7 @@ import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/models/search_note_group.dart';
+import 'package:anx_reader/models/search_result_data.dart';
 import 'package:anx_reader/providers/search.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/error_handler.dart';
@@ -14,7 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.openBook = pushToReadingPage});
+  final Future<void> Function(WidgetRef, BuildContext, Book, {String? cfi})
+      openBook;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -56,6 +58,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _clearQuery() {
+    _debounce?.cancel();
     _controller.clear();
     ref.read(searchQueryProvider.notifier).state = '';
   }
@@ -106,23 +109,43 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             );
           }
-          return SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                spacing: 24,
-                children: [
-                  _SearchResult(
+          final hits = result.noteHits;
+          return ListView.builder(
+            key: ValueKey(query),
+            padding: const EdgeInsets.all(16),
+            itemCount: hits.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SearchResult(
                       title: L10n.of(context).books,
                       empty: result.books.isEmpty,
-                      child: _SearchBookResult(books: result.books)),
-                  _SearchResult(
-                      title: L10n.of(context).notes,
-                      empty: result.noteGroups.isEmpty,
-                      child: _SearchNoteResult(group: result.noteGroups)),
-                ],
-              ),
-            ),
+                      child: _SearchBookResult(books: result.books),
+                    ),
+                    const SizedBox(height: 24),
+                    Text(L10n.of(context).notes,
+                        style: Theme.of(context).textTheme.titleLarge),
+                    if (hits.isEmpty)
+                      FilledContainer(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          child: Center(
+                              child: Text(L10n.of(context).nothingHere))),
+                  ],
+                );
+              }
+              final i = index - 1;
+              return _SearchNoteTile(
+                key: ValueKey(hits[i].noteId),
+                hit: hits[i],
+                page: i ~/ searchNotePageSize,
+                showTitle: i == 0 || hits[i - 1].book.id != hits[i].book.id,
+                openAt: (cfi) =>
+                    widget.openBook(ref, context, hits[i].book, cfi: cfi),
+              );
+            },
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -211,46 +234,50 @@ class _SearchBookResult extends ConsumerWidget {
   }
 }
 
-class _SearchNoteResult extends ConsumerWidget {
-  const _SearchNoteResult({required this.group});
-
-  final List<SearchNoteGroup> group;
+class _SearchNoteTile extends ConsumerWidget {
+  const _SearchNoteTile(
+      {super.key,
+      required this.hit,
+      required this.page,
+      required this.showTitle,
+      required this.openAt});
+  final SearchNoteHit hit;
+  final int page;
+  final bool showTitle;
+  final ValueChanged<String> openAt;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(spacing: 18, children: [
-      ...group.map((item) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                item.book.title,
-                style: Theme.of(context).textTheme.titleSmall,
+    final notes = ref.watch(searchNotePageProvider(page));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showTitle)
+          Padding(
+            padding: const EdgeInsets.only(top: 18, bottom: 4),
+            child: Text(hit.book.title,
+                style: Theme.of(context).textTheme.titleSmall),
+          ),
+        notes.when(
+          loading: () => const SizedBox(height: 92),
+          error: (error, stack) => errorHandler(error),
+          data: (byId) {
+            final note = byId[hit.noteId];
+            if (note == null || note.bookId != hit.book.id) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: BookNoteTile(
+                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                note: note,
+                margin: EdgeInsets.zero,
+                onTap: () => openAt(note.cfi),
               ),
-              SizedBox(height: 4),
-              FilledContainer(
-                  radius: 16,
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  child: Column(
-                    children: [
-                      ...item.notes.map(
-                        (note) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: BookNoteTile(
-                            backgroundColor:
-                                Theme.of(context).scaffoldBackgroundColor,
-                            note: note,
-                            margin: EdgeInsets.zero,
-                            onTap: () {
-                              pushToReadingPage(ref, context, item.book,
-                                  cfi: note.cfi);
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  )),
-            ],
-          ))
-    ]);
+            );
+          },
+        ),
+      ],
+    );
   }
 }

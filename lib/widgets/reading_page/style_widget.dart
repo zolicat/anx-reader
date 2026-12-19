@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -8,8 +8,7 @@ import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
 import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/font.dart';
-import 'package:anx_reader/utils/font_parser.dart';
-import 'package:anx_reader/utils/get_path/get_base_path.dart';
+import 'package:anx_reader/providers/font_list.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:anx_reader/widgets/reading_page/widget_title.dart';
@@ -38,7 +37,7 @@ enum PageTurn {
   }
 }
 
-class StyleWidget extends StatefulWidget {
+class StyleWidget extends ConsumerStatefulWidget {
   const StyleWidget({
     super.key,
     required this.themes,
@@ -56,7 +55,7 @@ class StyleWidget extends StatefulWidget {
   StyleWidgetState createState() => StyleWidgetState();
 }
 
-class StyleWidgetState extends State<StyleWidget> {
+class StyleWidgetState extends ConsumerState<StyleWidget> {
   BookStyle bookStyle = Prefs().bookStyle;
   int? currentThemeId = Prefs().readTheme.id;
 
@@ -93,7 +92,6 @@ class StyleWidgetState extends State<StyleWidget> {
   }
 
   List<FontModel> fonts() {
-    Directory fontDir = getFontDir();
     List<FontModel> fontList = [
       FontModel(
         label: L10n.of(context).downloadFonts,
@@ -116,32 +114,22 @@ class StyleWidgetState extends State<StyleWidget> {
         path: 'system',
       ),
     ];
-    // fontDir.listSync().forEach((element) {
-    //   if (element is File) {
-    //     fontList.add(FontModel(
-    //       label: getFontNameFromFile(element),
-    //       name: 'customFont' + ,
-    //       path:
-    //           'http://127.0.0.1:${Server().port}/fonts/${element.path.split('/').last}',
-    //     ));
-    //   }
-    // });
-    // name = 'customFont' + index
-    for (int i = 0; i < fontDir.listSync().length; i++) {
-      File element = fontDir.listSync()[i] as File;
+    final custom =
+        ref.watch(fontListProvider).valueOrNull ?? const <FontModel>[];
+    for (final font in custom) {
+      if (font.path.isEmpty) continue;
       fontList.add(FontModel(
-        label: getFontNameFromFile(element),
-        name: 'customFont$i',
-        path:
-            'http://127.0.0.1:${Server().port}/fonts/${element.path.split(Platform.pathSeparator).last}',
+        label: font.label,
+        name: font.name,
+        path: 'http://127.0.0.1:${Server().port}/fonts/${font.path}',
       ));
     }
-
     return fontList;
   }
 
   Widget fontAndPageTurn() {
-    FontModel? font = fonts().firstWhere(
+    final options = fonts();
+    FontModel? font = options.firstWhere(
         (element) => element.path == Prefs().font.path,
         orElse: () => FontModel(
             label: L10n.of(context).followBook, name: 'book', path: 'book'));
@@ -194,7 +182,10 @@ class StyleWidgetState extends State<StyleWidget> {
             if (font == null) return;
             if (font.name == 'newFont') {
               widget.hideAppBarAndBottomBar(false);
+              final container =
+                  ProviderScope.containerOf(context, listen: false);
               await importFont();
+              container.invalidate(fontListProvider);
               return;
             } else if (font.name == 'download') {
               widget.hideAppBarAndBottomBar(false);
@@ -209,7 +200,7 @@ class StyleWidgetState extends State<StyleWidget> {
               Prefs().font = font;
             }
           },
-          dropdownMenuEntries: fonts()
+          dropdownMenuEntries: options
               .map((font) => DropdownMenuEntry(
                     value: font,
                     label: font.label,
@@ -523,7 +514,8 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
             TextButton(
               child: const Text('OK'),
               onPressed: () {
-                Navigator.of(context).pop(pickedColor.value.toRadixString(16));
+                Navigator.of(context)
+                    .pop(pickedColor.toARGB32().toRadixString(16));
               },
             ),
           ],
@@ -531,6 +523,6 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
       },
     );
 
-    return pickedColor.value.toRadixString(16);
+    return pickedColor.toARGB32().toRadixString(16);
   }
 }

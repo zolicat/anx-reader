@@ -6,7 +6,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/enums/sync_protocol.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
 import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/service/sync/sync_client_factory.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
@@ -67,6 +66,7 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                     if (!await launchUrl(
                         Uri.parse('https://anx.anxcye.com/docs/sync/webdav'),
                         mode: LaunchMode.externalApplication)) {
+                      if (!context.mounted) return;
                       AnxToast.show(L10n.of(context).commonFailed);
                     }
                   },
@@ -165,7 +165,8 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
     AnxLog.info('exportData: start');
     if (!mounted) return;
 
-    _showDataDialog(L10n.of(context).exporting);
+    final l10n = L10n.of(context);
+    _showDataDialog(l10n.exporting);
 
     final File prefsBackupFile = await _createPrefsBackupFile();
 
@@ -195,10 +196,10 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
 
       if (filePath != null) {
         AnxLog.info('exportData: Saved to: $filePath');
-        AnxToast.show(L10n.of(navigatorKey.currentContext!).exportTo(filePath));
+        AnxToast.show(l10n.exportTo(filePath));
       } else {
         AnxLog.info('exportData: Cancelled');
-        AnxToast.show(L10n.of(navigatorKey.currentContext!).commonCanceled);
+        AnxToast.show(l10n.commonCanceled);
       }
     }
   }
@@ -206,6 +207,7 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
   Future<void> importData() async {
     AnxLog.info('importData: start');
     if (!mounted) return;
+    final l10n = L10n.of(context);
 
     FilePickerResult? result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -219,19 +221,17 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
     String? filePath = result.files.single.path;
     if (filePath == null) {
       AnxLog.info('importData: cannot get file path');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importCannotGetFilePath);
+      AnxToast.show(l10n.importCannotGetFilePath);
       return;
     }
 
     File zipFile = File(filePath);
     if (!await zipFile.exists()) {
       AnxLog.info('importData: zip file not found');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importCannotGetFilePath);
+      AnxToast.show(l10n.importCannotGetFilePath);
       return;
     }
-    _showDataDialog(L10n.of(navigatorKey.currentContext!).importing);
+    _showDataDialog(l10n.importing);
 
     String pathSeparator = Platform.pathSeparator;
 
@@ -257,20 +257,18 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
       _copyDirectorySync(Directory('$extractPath${pathSeparator}bgimg'),
           getBgimgDir(path: docPath));
 
-      DBHelper.close();
+      await DBHelper.close();
       _copyDirectorySync(Directory('$extractPath${pathSeparator}databases'),
           await getAnxDataBasesDir());
-      DBHelper().initDB();
+      await DBHelper().initDB();
 
       await _restorePrefsFromBackup(extractPath);
 
       AnxLog.info('importData: import success');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importSuccessRestartApp);
+      AnxToast.show(l10n.importSuccessRestartApp);
     } catch (e) {
       AnxLog.info('importData: error while unzipping or copying files: $e');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importFailed(e.toString()));
+      AnxToast.show(l10n.importFailed(e.toString()));
     } finally {
       SmartDialog.dismiss();
       await Directory(extractPath).delete(recursive: true);
@@ -313,8 +311,6 @@ Future<String> createZipFile(Map<String, dynamic> params) async {
     getFontDir(path: docPath),
     getBgimgDir(path: docPath),
     if (!AnxPlatform.isOhos) await getAnxDataBasesDir(),
-    // await getAnxSharedPrefsDir(),
-    // await getAnxShredPrefsFile(),
     prefsBackupFile,
   ];
 

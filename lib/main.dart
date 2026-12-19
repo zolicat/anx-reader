@@ -4,8 +4,8 @@ import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/database.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
+import 'dart:ui' show AppExitResponse;
+import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/page/home_page.dart';
@@ -68,7 +68,7 @@ Future<void> main() async {
     await DBHelper().initDB();
   }
 
-  Server().start();
+  final readerReady = Server().start();
 
   audioHandler = await AudioService.init(
     builder: () => TtsHandler(),
@@ -86,6 +86,7 @@ Future<void> main() async {
     animationType: SmartAnimationType.centerFade_otherSlide,
   );
 
+  await readerReady;
   runApp(
     const ProviderScope(
       child: MyApp(),
@@ -110,19 +111,93 @@ class _MyAppState extends ConsumerState<MyApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     windowManager.addListener(this);
+    if (!_needsMigration) ref.read(syncProvider.notifier);
   }
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  Future<bool>? _closing;
+
+  Future<bool> _prepareExit() async {
+    if (_needsMigration) return true;
+    final sync = ref.read(syncProvider.notifier);
+    while (true) {
+      readingPageKey.currentState?.saveSession();
+      final saved = await sync.reading.finishWrites();
+      final revision = sync.reading.revision;
+      if (saved &&
+          (_needsMigration ||
+              await sync.flushForExit().timeout(const Duration(seconds: 15),
+                  onTimeout: () => false))) {
+        if (!await sync.reading.finishWrites() ||
+            revision != sync.reading.revision) {
+          continue;
+        }
+        break;
+      }
+      final ctx = navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) return false;
+      final choice = await showDialog<bool>(
+        context: ctx,
+        barrierDismissible: false,
+        builder: (context) {
+          final l = L10n.of(context);
+          return AlertDialog(
+            title: Text(l.commonAttention),
+            content: Text(saved ? l.syncExitPending : l.syncExitLocalError),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l.commonCancel)),
+              if (saved)
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(l.syncExitAnyway)),
+              FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(l.commonRetry)),
+            ],
+          );
+        },
+      );
+      if (choice == null) {
+        readingPageKey.currentState?.resumeSession();
+        return false;
+      }
+      if (!choice && await sync.reading.finishWrites()) break;
+    }
+    sync.reading.stopTimers();
+    return true;
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (await (_closing ??= _prepareExit())) {
+      await _releaseOnce();
+      return AppExitResponse.exit;
+    }
+    _closing = null;
+    return AppExitResponse.cancel;
+  }
+
+  Future<void>? _release;
+  Future<void> _releaseOnce() => _release ??= _releaseWindowResources();
+
   @override
   Future<void> onWindowClose() async {
+    if (_closing != null) return;
+    if (!await (_closing = _prepareExit())) {
+      _closing = null;
+      return;
+    }
     if (AnxPlatform.isWindows) {
       await _windowsClose.run(
-        prepare: _releaseWindowResources,
+        prepare: _releaseOnce,
         handOff: () async {
           AnxLog.info('onWindowClose: handing over to default close path');
           await _shutdownStep('hand over to default close path', () async {
@@ -138,7 +213,7 @@ class _MyAppState extends ConsumerState<MyApp>
       return;
     }
 
-    await _releaseWindowResources();
+    await _releaseOnce();
     final destroyed = await _shutdownStep('destroy window',
         () => windowManager.destroy(), const Duration(seconds: 3));
     if (!destroyed) {
@@ -234,14 +309,12 @@ class _MyAppState extends ConsumerState<MyApp>
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      if (Prefs().webdavStatus) {
-        ref
-            .read(syncProvider.notifier)
-            .syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
-      }
+      if (_closing != null || _needsMigration) return;
+      readingPageKey.currentState?.saveSession();
+      await ref.read(syncProvider.notifier).flushForExit();
     } else if (state == AppLifecycleState.resumed) {
       if (AnxPlatform.isIOS) {
-        Server().start();
+        await Server().start();
       }
     }
   }
@@ -343,6 +416,7 @@ class _MigrationWrapperState extends State<_MigrationWrapper> {
     await DBHelper().initDB();
 
     if (mounted) {
+      _needsMigration = false;
       setState(() {
         _migrationComplete = true;
       });

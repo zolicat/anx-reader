@@ -96,13 +96,13 @@ class AnxHeadlessWebView {
           isError: message.messageLevel == ConsoleMessageLevel.ERROR,
         );
       },
-      onLoadError: (controller, url, code, message) {
+      onReceivedError: (controller, request, error) {        if (request.isForMainFrame != true) return;
         final wrapped = _controller ?? InAppEpubWebViewController(controller);
-        onLoadError?.call(wrapped, url, code, message);
+        onLoadError?.call(wrapped, request.url, error.type.toNativeValue() ?? -1, error.description);
       },
-      onLoadHttpError: (controller, url, statusCode, description) {
+      onReceivedHttpError: (controller, request, response) {        if (request.isForMainFrame != true) return;
         final wrapped = _controller ?? InAppEpubWebViewController(controller);
-        onLoadHttpError?.call(wrapped, url, statusCode, description);
+        onLoadHttpError?.call(wrapped, request.url, response.statusCode ?? -1, response.reasonPhrase ?? '');
       },
     );
     try {
@@ -180,15 +180,15 @@ class AnxHeadlessWebView {
                 isError: message.messageLevel == ConsoleMessageLevel.ERROR,
               );
             },
-            onLoadError: (controller, url, code, message) {
+            onReceivedError: (controller, request, error) {              if (request.isForMainFrame != true) return;
               final wrapped =
                   _controller ?? InAppEpubWebViewController(controller);
-              onLoadError?.call(wrapped, url, code, message);
+              onLoadError?.call(wrapped, request.url, error.type.toNativeValue() ?? -1, error.description);
             },
-            onLoadHttpError: (controller, url, statusCode, description) {
+            onReceivedHttpError: (controller, request, response) {              if (request.isForMainFrame != true) return;
               final wrapped =
                   _controller ?? InAppEpubWebViewController(controller);
-              onLoadHttpError?.call(wrapped, url, statusCode, description);
+              onLoadHttpError?.call(wrapped, request.url, response.statusCode ?? -1, response.reasonPhrase ?? '');
             },
           ),
         ),

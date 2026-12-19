@@ -165,11 +165,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Radio<String>(
-                  value: rule.id,
-                  groupValue: _selectedRuleId,
-                  onChanged: (_) => _onSelectRule(rule.id),
-                ),
+                Radio<String>(value: rule.id),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,29 +275,35 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
       appBar: AppBar(
         title: Text(L10n.of(context).chapterSplitting),
       ),
-      body: ListView(
-        children: [
-          _buildRuleSection(
-            title: L10n.of(context).builtInRules,
-            rules: _builtinRules,
-            allowActions: false,
-          ),
-          _buildRuleSection(
-            title: L10n.of(context).customRules,
-            rules: _customRules,
-            allowActions: true,
-          ),
-          const SizedBox(height: 24),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: OutlinedButton.icon(
-              onPressed: _onAddRule,
-              icon: const Icon(Icons.add_circle_outline),
-              label: Text(L10n.of(context).addCustomRule),
+      body: RadioGroup<String>(
+        groupValue: _selectedRuleId,
+        onChanged: (id) {
+          if (id != null) _onSelectRule(id);
+        },
+        child: ListView(
+          children: [
+            _buildRuleSection(
+              title: L10n.of(context).builtInRules,
+              rules: _builtinRules,
+              allowActions: false,
             ),
-          ),
-          const SizedBox(height: 24),
-        ],
+            _buildRuleSection(
+              title: L10n.of(context).customRules,
+              rules: _customRules,
+              allowActions: true,
+            ),
+            const SizedBox(height: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: OutlinedButton.icon(
+                onPressed: _onAddRule,
+                icon: const Icon(Icons.add_circle_outline),
+                label: Text(L10n.of(context).addCustomRule),
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
       ),
     );
   }

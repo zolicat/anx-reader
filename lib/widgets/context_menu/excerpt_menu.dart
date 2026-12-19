@@ -320,6 +320,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
           IconAndText(
             compact: true,
             onTap: () async {
+              final startCfi = widget.annoCfi;
               widget.onClose();
               final playerState = epubPlayerKey.currentState;
               if (playerState == null) return;
@@ -329,7 +330,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
 
               // Now initialize TTS - it will use the current (updated) position
               await TtsHandler().init(
-                () => playerState.initTts(fromCfi: widget.annoCfi),
+                () => playerState.initTts(fromCfi: startCfi),
                 playerState.ttsNext,
                 playerState.ttsPrev,
               );

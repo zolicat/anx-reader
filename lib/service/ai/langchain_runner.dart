@@ -294,8 +294,7 @@ class CancelableLangchainRunner {
                 ),
               );
             } catch (error) {
-              AnxLog.severe(
-                  'Tool ${agentAction.tool} execution failed: $error');
+              AnxLog.severe('Tool execution failed: ${error.runtimeType}');
               final message = error.toString();
               toolStep.status = ToolStepStatus.failed;
               toolStep.error = message;

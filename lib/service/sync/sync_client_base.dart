@@ -25,6 +25,16 @@ abstract class SyncClientBase {
   /// Check if a file or directory exists at the given path
   Future<bool> isExist(String path);
 
+  Future<RemoteFile> publishDatabase(
+          String snapshot, String path, RemoteFile? expected,
+          {void Function(int, int)? onProgress}) =>
+      publishFile(snapshot, path, expected, onProgress: onProgress);
+
+  /// Verify the staged bytes and publish only against the observed version.
+  Future<RemoteFile> publishFile(
+      String localPath, String path, RemoteFile? expected,
+      {void Function(int, int)? onProgress});
+
   /// Upload a file from local path to remote path
   Future<void> uploadFile(
     String localPath,

@@ -38,6 +38,7 @@ class BookBottomSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     Future<void> handleDelete(BuildContext context) async {
+      final bookList = ref.read(bookListProvider.notifier);
       Navigator.pop(context);
       await bookDao.updateBook(Book(
         id: book.id,
@@ -54,7 +55,7 @@ class BookBottomSheet extends ConsumerWidget {
         createTime: book.createTime,
         updateTime: DateTime.now(),
       ));
-      ref.read(bookListProvider.notifier).refresh();
+      bookList.refresh();
       File(book.fileFullPath).delete();
       File(book.coverFullPath).delete();
     }
@@ -71,7 +72,9 @@ class BookBottomSheet extends ConsumerWidget {
 
     void handleUpload(BuildContext context) {
       Future<void> core() async {
+        if (!context.mounted) return;
         await ref.read(syncProvider.notifier).releaseBook(book);
+        if (!context.mounted) return;
         ref.read(syncStatusProvider.notifier).refresh();
       }
 
@@ -150,7 +153,7 @@ class BookBottomSheet extends ConsumerWidget {
         return;
       }
 
-      if (result == null) return;
+      if (result == null || !context.mounted) return;
       PlatformFile newFile = result.files.first;
       String extension =
           p.extension(newFile.name).replaceAll('.', '').toLowerCase();
@@ -162,14 +165,13 @@ class BookBottomSheet extends ConsumerWidget {
 
       File newFileObj = File(newFile.path!);
 
-      if (!context.mounted) return;
-
       int newSize = await newFileObj.length();
       int oldSize = 0;
       if (await File(book.fileFullPath).exists()) {
         oldSize = await File(book.fileFullPath).length();
       }
 
+      if (!context.mounted) return;
       bool? confirm = await SmartDialog.show(
         builder: (context) => AlertDialog(
           title: Text(L10n.of(context).commonAttention),
@@ -205,9 +207,11 @@ class BookBottomSheet extends ConsumerWidget {
         ),
       );
 
-      if (confirm != true) return;
+      if (confirm != true || !context.mounted) return;
 
       try {
+        final sync =
+            Prefs().webdavStatus ? ref.read(syncProvider.notifier) : null;
         String extension = p.extension(newFile.name);
         File fileToProcess = newFileObj;
 
@@ -256,13 +260,15 @@ class BookBottomSheet extends ConsumerWidget {
           }
         }
 
-        ref.read(bookListProvider.notifier).refresh();
-        if (context.mounted) Navigator.pop(context);
-
+        if (context.mounted) {
+          ref.read(bookListProvider.notifier).refresh();
+          Navigator.pop(context);
+        }
         if (Prefs().webdavStatus) {
-          ref.read(syncProvider.notifier).syncData(SyncDirection.upload, ref);
+          sync?.syncData(SyncDirection.upload, null);
         }
       } catch (e) {
+        if (!context.mounted) return;
         AnxToast.show(
             L10n.of(context).bookBottomSheetReplaceFailed(e.toString()));
       }

@@ -27,25 +27,25 @@ class BookItem extends ConsumerWidget {
           });
     }
 
-    BookSyncStatusEnum bookSyncStatus =
-        ref.watch(syncStatusProvider).whenOrNull(data: (data) {
-              if (data.downloading.contains(book.id)) {
-                return BookSyncStatusEnum.downloading;
-              } else if (data.uploading.contains(book.id)) {
-                return BookSyncStatusEnum.uploading;
-              } else if (data.localOnly.contains(book.id)) {
-                return BookSyncStatusEnum.localOnly;
-              } else if (data.remoteOnly.contains(book.id)) {
-                return BookSyncStatusEnum.remoteOnly;
-              } else if (data.both.contains(book.id)) {
-                return BookSyncStatusEnum.both;
-              } else if (data.nonExistent.contains(book.id)) {
-                return BookSyncStatusEnum.nonExistent;
-              } else {
-                return BookSyncStatusEnum.checking;
-              }
-            }) ??
-            BookSyncStatusEnum.checking;
+    BookSyncStatusEnum bookSyncStatus = ref.watch(syncStatusProvider
+            .select((status) => status.whenOrNull(data: (data) {
+                  if (data.downloading.contains(book.id)) {
+                    return BookSyncStatusEnum.downloading;
+                  } else if (data.uploading.contains(book.id)) {
+                    return BookSyncStatusEnum.uploading;
+                  } else if (data.localOnly.contains(book.id)) {
+                    return BookSyncStatusEnum.localOnly;
+                  } else if (data.remoteOnly.contains(book.id)) {
+                    return BookSyncStatusEnum.remoteOnly;
+                  } else if (data.both.contains(book.id)) {
+                    return BookSyncStatusEnum.both;
+                  } else if (data.nonExistent.contains(book.id)) {
+                    return BookSyncStatusEnum.nonExistent;
+                  } else {
+                    return BookSyncStatusEnum.checking;
+                  }
+                }))) ??
+        BookSyncStatusEnum.checking;
 
     return GestureDetector(
       onTap: () {

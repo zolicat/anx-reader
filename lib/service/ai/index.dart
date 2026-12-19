@@ -76,7 +76,6 @@ Stream<String> _generateStream({
   required bool useAgent,
   required LangchainAiRegistry registry,
 }) async* {
-  AnxLog.info('aiGenerateStream called identifier: $identifier');
   final sanitizedMessages = _sanitizeMessagesForPrompt(messages);
 
   LangchainAiConfig config;
@@ -102,9 +101,6 @@ Stream<String> _generateStream({
             reasoningEffort: provider.reasoningEffort,
           );
 
-          AnxLog.info(
-              'aiGenerateStream (new): ${provider.id}, model: ${config.model}, baseUrl: ${config.baseUrl}');
-
           final pipeline = registry.resolveByProtocol(provider.protocol, config,
               useAgent: useAgent);
           final model = pipeline.model;
@@ -126,7 +122,7 @@ Stream<String> _generateStream({
       }
     } catch (e) {
       AnxLog.warning(
-          'Failed to use new provider system, falling back to legacy: $e');
+          'Failed to use new provider system, falling back to legacy: ${e.runtimeType}');
     }
   }
 
@@ -167,9 +163,6 @@ Stream<String> _generateStream({
               reasoningEffort: provider.reasoningEffort,
             );
 
-            AnxLog.info(
-                'aiGenerateStream (no-ref new): ${provider.id}, model: ${config.model}, baseUrl: ${config.baseUrl}');
-
             final pipeline = registry.resolveByProtocol(
                 provider.protocol, config,
                 useAgent: useAgent);
@@ -198,7 +191,7 @@ Stream<String> _generateStream({
       }
     } catch (e) {
       AnxLog.warning(
-          'Failed to use no-ref new provider system, falling back to legacy: $e');
+          'Failed to use no-ref new provider system, falling back to legacy: ${e.runtimeType}');
     }
   }
 
@@ -222,9 +215,6 @@ Stream<String> _generateStream({
         LangchainAiConfig.fromPrefs(selectedIdentifier, overrideConfig);
     config = mergeConfigs(config, override);
   }
-
-  AnxLog.info(
-      'aiGenerateStream (legacy): $selectedIdentifier, model: ${config.model}, baseUrl: ${config.baseUrl}');
 
   final pipeline = registry.resolve(config, useAgent: useAgent);
   final model = pipeline.model;
@@ -284,7 +274,7 @@ Stream<String> _executeStream({
     }
   } catch (error, stack) {
     final mapped = _mapError(error);
-    AnxLog.severe('AI error: $mapped\n$stack');
+    AnxLog.severe('AI error: ${error.runtimeType}\n$stack');
     yield mapped;
   } finally {
     try {

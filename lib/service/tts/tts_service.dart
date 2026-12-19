@@ -2,6 +2,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/tts/aliyun/aliyun_tts_backend.dart';
 import 'package:anx_reader/service/tts/azure_tts_backend.dart';
 import 'package:anx_reader/service/tts/openai_tts_backend.dart';
+import 'package:anx_reader/service/tts/qwen_tts_backend.dart';
 import 'package:anx_reader/service/tts/tts_service_provider.dart';
 import 'package:flutter/material.dart';
 
@@ -11,7 +12,8 @@ enum TtsService {
   system,
   aliyun,
   azure,
-  openai;
+  openai,
+  qwen;
   // Future services can be added here: google, aws, elevenlabs, etc.
 
   /// Get the provider for this TTS service.
@@ -23,6 +25,8 @@ enum TtsService {
         return AliyunTtsProvider();
       case TtsService.azure:
         return AzureTtsProvider();
+      case TtsService.qwen:
+        return QwenTtsProvider.instance;
       case TtsService.openai:
         return OpenAiTtsProvider();
     }
