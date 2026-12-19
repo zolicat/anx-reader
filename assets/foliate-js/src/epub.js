@@ -511,6 +511,7 @@ class Encryption {
 }
 
 class Resources {
+    #itemsByID = new Map()
     constructor({ opf, resolveHref }) {
         this.opf = opf
         const { $, $$, $$$ } = childGetter(opf, NS.OPF)
@@ -524,6 +525,8 @@ class Resources {
             .map(item => {
                 item.href = resolveHref(item.href)
                 item.properties = item.properties?.split(/\s/)
+                // Some books reuse IDs. References resolve to the first occurrence.
+                if (!this.#itemsByID.has(item.id)) this.#itemsByID.set(item.id, item)
                 return item
             })
         this.spine = $$itemref
@@ -585,7 +588,7 @@ class Resources {
         this.cfis = CFI.fromElements($$itemref)
     }
     getItemByID(id) {
-        return this.manifest.find(item => item.id === id)
+        return this.#itemsByID.get(id)
     }
     getItemByHref(href) {
         return this.manifest.find(item => item.href === href)

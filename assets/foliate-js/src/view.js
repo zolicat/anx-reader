@@ -74,7 +74,6 @@ export class View extends HTMLElement {
   isFixedLayout = false
   lastLocation
   history = new History()
-  #lastCfi = null
   #translator = new Translator()
   constructor() {
     super()
@@ -185,12 +184,15 @@ export class View extends HTMLElement {
       total: totalPages
     }
 
+    const previous = this.lastLocation
     this.lastLocation = { ...progress, tocItem, pageItem, cfi, range, chapterLocation }
     if (reason === 'snap' || reason === 'page' || reason === 'scroll')
       this.history.replaceState(cfi)
 
-    if (cfi && (!this.#lastCfi || cfi !== this.#lastCfi)) {
-      this.#lastCfi = cfi
+    // A font or late chapter content can repaginate the same visible range.
+    if (cfi && (cfi !== previous?.cfi ||
+        currentPage !== previous?.chapterLocation?.current ||
+        totalPages !== previous?.chapterLocation?.total)) {
       this.#emit('relocate', this.lastLocation)
     }
   }

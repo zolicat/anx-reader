@@ -287,8 +287,7 @@ export class TTS {
 
     start() {
         this.#lastMark = null
-        const entry = this.#list.first()
-        if (!entry) return this.next()
+        const entry = this.#list.first() ?? this.#list.next()
         return this.#resultFrom(entry, { highlight: true })?.text
     }
 
@@ -328,7 +327,8 @@ export class TTS {
     from(range) {
         this.#lastMark = null
         const entry = this.#list.find(range_ =>
-            range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0)
+            // At a shared boundary the selection belongs to the next sentence.
+            range.compareBoundaryPoints(Range.END_TO_START, range_) < 0)
         if (entry?.[1]) this.highlight(entry[1].cloneRange())
         return this.#resultFrom(entry)?.text
     }
@@ -358,10 +358,11 @@ export class TTS {
 
     highlightCfi(cfi) {
         if (!cfi) return null
-        const entry = this.#list.find(range => {
-            const candidate = this.#getCfi?.(range.cloneRange?.())
-            return candidate === cfi
-        })
+        // Playback normally advances the cursor before highlighting. Check it
+        // first to avoid regenerating every preceding CFI on each sentence.
+        const matches = range => this.#getCfi?.(range.cloneRange?.()) === cfi
+        const current = this.#list.current()
+        const entry = current && matches(current[1]) ? current : this.#list.find(matches)
         if (!entry) return null
         return this.#resultFrom(entry, { highlight: true })
     }

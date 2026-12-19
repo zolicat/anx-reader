@@ -1,3 +1,4 @@
+import { PDFPageCache } from './pdf-cache.js'
 /* global pdfjsLib */
 
 // https://github.com/mozilla/pdf.js/blob/f04967017f22e46d70d11468dd928b4cdc2f6ea1/web/text_layer_builder.css
@@ -556,7 +557,11 @@ const renderPage = async (page, getImageBlob) => {
         ${container.outerHTML}
         ${div.outerHTML}
     `], { type: 'text/html' }))
-    return url
+    return { url, release() {
+        URL.revokeObjectURL(url)
+        URL.revokeObjectURL(src)
+        page.cleanup()
+    } }
 }
 
 const createPageResolver = pdf => {
@@ -608,16 +613,15 @@ export const makePDF = async file => {
     const resolvePage = createPageResolver(pdf)
     book.toc = await makeTOC(await pdf.getOutline(), resolvePage)
 
-    const cache = new Map()
+    const cache = new PDFPageCache()
+    book.pinPages = indices => cache.pin(indices)
+    book.closePDF = () => {
+        cache.close()
+        return pdf.destroy()
+    }
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
-        load: async () => {
-            const cached = cache.get(i)
-            if (cached) return cached
-            const url = await renderPage(await pdf.getPage(i + 1))
-            cache.set(i, url)
-            return url
-        },
+        load: () => cache.load(i, async () => renderPage(await pdf.getPage(i + 1))),
         size: 1000,
     }))
     book.sections[0].pageSpread = 'right'

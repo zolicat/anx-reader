@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PDF pagination test</title>
+<style>
+  body { width: 360px; height: 540px; margin: 0 }
+  foliate-view { display: block; width: 100%; height: 100% }
+  #footnote-dialog { display: none }
+  output { position: fixed; bottom: 0; z-index: 2; background: white }
+</style>
+<div id="footnote-dialog"><main></main></div>
+<output>Opening PDF…</output>
+<script>
+  const params = new URLSearchParams()
+  const options = {
+    url: new URL('reader-pages.pdf', location.href).href, initialCfi: '', importing: false,
+    style: { pageTurnStyle: 'noAnimation', writingMode: 'auto', useBookStyles: true },
+    readingRules: { convertChineseMode: 'none' },
+  }
+  for (const [name, value] of Object.entries(options)) params.set(name, JSON.stringify(value))
+  history.replaceState(null, '', '?' + params)
+
+  const output = document.querySelector('output')
+  const errors = []
+  addEventListener('error', e => errors.push(e.message))
+  addEventListener('unhandledrejection', e => errors.push(String(e.reason)))
+  const timeout = setTimeout(() => { output.value = 'FAIL: reader timed out' }, 15000)
+  async function checkPage(index, text) {
+    const renderer = reader.view.renderer
+    const visible = renderer.getContents().map(({ doc }) => doc).filter(doc =>
+      doc.defaultView.frameElement.getBoundingClientRect().width > 0)
+    const page = visible.find(doc => doc.querySelector('.textLayer')?.textContent.trim() === text)
+    if (!page || renderer.index !== index) throw Error('Unexpected page: ' + text)
+    await page.querySelector('img').decode()
+  }
+  window.flutter_inappwebview = { async callHandler(name) {
+    if (name !== 'onSetToc') return
+    try {
+      await checkPage(0, 'First')
+      await window.nextPage()
+      await checkPage(1, 'Middle')
+      await window.nextPage()
+      await checkPage(2, 'Last')
+      await window.prevPage()
+      await checkPage(1, 'Middle')
+      await window.prevPage()
+      await checkPage(0, 'First')
+      await reader.view.goTo(2)
+      await checkPage(2, 'Last')
+      await reader.view.goTo(1)
+      await checkPage(1, 'Middle')
+      if (errors.length) throw Error(errors.join(', '))
+      output.value = 'PASS'
+    } catch (error) {
+      output.value = 'FAIL: ' + error.message
+    } finally {
+      clearTimeout(timeout)
+    }
+  } }
+</script>
+<script src="../src/vendor/pdfjs/pdf.js"></script>
+<script type="module" src="../src/book.js"></script>

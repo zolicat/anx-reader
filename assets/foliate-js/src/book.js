@@ -4,6 +4,7 @@ console.log('AnxUA', navigator.userAgent)
 import './view.js'
 import { FootnoteHandler } from './footnotes.js'
 import { Overlayer } from './overlayer.js'
+import { buildTOCWithProgress } from './progress.js'
 import { collapse, compare, fromRange, toRange } from './epubcfi.js'
 const { configure, ZipReader, BlobReader, TextWriter, BlobWriter } =
   await import('./vendor/zip.js')
@@ -1128,19 +1129,9 @@ const convertChineseHandler = (mode, doc) => {
   });
 }
 
-const bionicReadingHandler = (doc) => {
-
-  return;
-
-};
-
-
 const readingFeaturesDocHandler = (doc) => {
   if (readingRules.convertChineseMode !== 'none') {
     convertChineseHandler(readingRules.convertChineseMode, doc)
-  }
-  if (readingRules.bionicReadingMode) {
-    bionicReadingHandler(doc)
   }
 
   // handle text indent and center alignment
@@ -1155,7 +1146,7 @@ const readingFeaturesDocHandler = (doc) => {
   }
 
   // handle vertical writing mode, replace “”‘’ with 『』「」
-  if (style.writingMode.startsWith('vertical') || reader.view.renderer.writingMode.startsWith('vertical')) {
+  if (style.writingMode.startsWith('vertical') || reader.view.renderer.writingMode?.startsWith('vertical')) {
     const replaceQuotes = (node) => {
       if (node.nodeType === Node.TEXT_NODE) {
         node.textContent = node.textContent
@@ -1295,8 +1286,6 @@ class Reader {
     this.view.addEventListener('doctouchend', this.#onTouchEnd.bind(this))
 
     setStyle()
-    if (!cfi)
-      this.view.renderer.next()
     this.setView(this.view)
     await this.view.init({ lastLocation: cfi })
 
@@ -1792,37 +1781,7 @@ class Reader {
   }
 
   get toc() {
-    const sectionFractions = this.view.getSectionFractions()
-    const currentHref = this.view.lastLocation?.tocItem?.href.split('#')[0] ?? 'Not Found'
-    let currentChapterIndex = sectionFractions.findIndex(s => s.href === currentHref)
-    if (currentChapterIndex === -1) {
-      currentChapterIndex = 0;
-    }
-    const currentSectionStart = sectionFractions[currentChapterIndex]?.fraction || 0
-    const nextSectionStart = sectionFractions[currentChapterIndex + 1]?.fraction || 1
-    const currentSectionPages = this.view.lastLocation?.chapterLocation.total || 1
-
-    const totalPages = currentSectionPages / (nextSectionStart - currentSectionStart)
-
-    const getFractionByHref = (href) => {
-      if (!href) return 0;
-      href = href.split('#')[0]
-      const section = sectionFractions.find(s => s.href === href)
-      return section ? section.fraction : 0
-    }
-
-    const buildItems = (item, level) => {
-      return item?.map(item => ({
-        label: item.label,
-        href: item.href,
-        id: item.id,
-        level,
-        startPercentage: getFractionByHref(item.href),
-        startPage: Math.ceil(getFractionByHref(item.href) * totalPages),
-        subitems: buildItems(item.subitems, level + 1)
-      })) || [];
-    }
-    return buildItems(this.view.book.toc, 1)
+    return buildTOCWithProgress(this.view.book.toc, this.view.getSectionFractions(), this.view.lastLocation)
   }
 }
 
@@ -2082,11 +2041,16 @@ window.nextSection = () => reader.view.renderer.nextSection?.()
 
 window.initTts = () => reader.view.initTTS()
 
-window.ttsStop = () => reader.view.initTTS(true)
+let ttsNavigation = 0
+window.ttsStop = () => {
+  ++ttsNavigation
+  reader.view.initTTS(true)
+}
 
 window.ttsHere = () => {
+  ++ttsNavigation
   initTts()
-  return reader.view.tts.from(reader.view.lastLocation.range)
+  return reader.view.tts.from(reader.view.lastLocation.range) || ttsNextSection()
 }
 
 window.ttsFromCfi = async (cfi) => {
@@ -2098,13 +2062,13 @@ window.ttsFromCfi = async (cfi) => {
       const content = contents.find(c => c.index === resolved.index) || contents[0]
       if (content && content.doc) {
         const range = resolved.anchor(content.doc)
-        return reader.view.tts.from(range)
+        return reader.view.tts.from(range) || ttsNextSection()
       }
     }
   } catch (e) {
     console.error(e)
   }
-  return reader.view.tts.from(reader.view.lastLocation.range)
+  return ttsHere()
 }
 
 window.ttsCurrentDetail = () => {
@@ -2122,17 +2086,31 @@ window.ttsHighlightByCfi = cfi => {
   return reader.view.tts.highlightCfi(cfi)
 }
 
-window.ttsNextSection = async () => {
-  await nextSection()
-  initTts()
-  return ttsNext()
+// A spine item may be just a separator, image, or a list of links.
+const moveTtsSection = async (direction, last = false) => {
+  const id = ++ttsNavigation
+  const view = reader.view
+  const renderer = view.renderer
+  const move = direction > 0 ? renderer.nextSection : renderer.prevSection
+  if (!move) return ''
+  for (let remaining = view.book.sections.length; remaining > 0; --remaining) {
+    const before = renderer.getContents()[0]
+    if (!before?.doc) return ''
+    await move.call(renderer)
+    if (id !== ttsNavigation || reader.view !== view || renderer !== view.renderer) return ''
+    const current = renderer.getContents()[0]
+    if (!current?.doc || current.doc === before.doc ||
+        (current.index - before.index) * direction <= 0) return ''
+    if (!current.doc.body && current.doc.nodeType === 9) continue
+    initTts()
+    const text = last ? view.tts.end() : view.tts.start()
+    if (text?.trim()) return text
+  }
+  return ''
 }
 
-window.ttsPrevSection = async (last) => {
-  await prevSection()
-  initTts()
-  return last ? reader.view.tts.end() : ttsNext()
-}
+window.ttsNextSection = () => moveTtsSection(1)
+window.ttsPrevSection = last => moveTtsSection(-1, last)
 
 window.ttsNext = async () => {
   const result = reader.view.tts.next(true)

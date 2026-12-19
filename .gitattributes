@@ -3,3 +3,4 @@
 # ignore diff for generated files
 *.gen.dart binary
 *.gen.dart linguist-generated=true
+/assets/foliate-js/test/reader-pages.pdf binary

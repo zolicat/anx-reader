@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sentence selection and navigation</title>
+<output></output>
+<script type="module">
+  import { TTS } from '../src/tts.js'
+
+  const result = document.querySelector('output')
+  const doc = document.implementation.createHTMLDocument()
+  const paragraph = doc.createElement('p')
+  paragraph.textContent = '第一句。第二句。第三句。'
+  doc.body.append(paragraph)
+  const tts = new TTS(doc, null, range => String(range.startOffset))
+  function select(offset) {
+    const range = doc.createRange()
+    range.setStart(paragraph.firstChild, offset)
+    range.setEnd(paragraph.firstChild, offset + 2)
+    return tts.from(range)
+  }
+  function check(actual, expected) {
+    if (actual !== expected) throw Error('Expected ' + expected + ', got ' + actual)
+  }
+  try {
+    check(select(5), '第二句。')
+    check(tts.collectDetails(2, { includeCurrent: true })[1].text, '第三句。')
+    check(tts.currentDetail().text, '第二句。')
+    check(tts.next(true), '第三句。')
+    check(tts.prev(true), '第二句。')
+    check(tts.prev(true), '第一句。')
+    check(select(4), '第二句。')
+    paragraph.textContent = '测试。'.repeat(1000)
+    let comparisons = 0
+    const key = range => String(range.startOffset)
+    const long = new TTS(doc, null, key, range => {
+      comparisons++
+      return key(range)
+    })
+    let lookups = 0
+    long.start()
+    for (let i = 0; i < 1000; i++) {
+      if (i) long.next()
+      const cfi = String(i * 3)
+      const before = comparisons
+      check(long.highlightCfi(cfi).cfi, cfi)
+      lookups += comparisons - before
+    }
+    result.dataset.lookups = String(lookups)
+    check(lookups, 1000)
+    check(long.highlightCfi('12').cfi, '12')
+    check(long.currentDetail().cfi, '12')
+    result.value = 'PASS'
+  } catch (error) {
+    result.value = String(error)
+  }
+</script>

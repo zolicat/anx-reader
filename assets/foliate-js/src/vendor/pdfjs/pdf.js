@@ -2710,7 +2710,8 @@ class InternalRenderTask {
     }
   }
   _scheduleNext() {
-    if (this._useRequestAnimationFrame) {
+    // WebKit suspends frame callbacks for hidden reader and cover views.
+    if (this._useRequestAnimationFrame && !window.document.hidden) {
       window.requestAnimationFrame(() => {
         this._nextBound().catch(this._cancelBound);
       });

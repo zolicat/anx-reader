@@ -385,7 +385,7 @@ export class FixedLayout extends HTMLElement {
     }
     get index() {
         const spread = this.#spreads[this.#index]
-        const section = spread?.center ?? (this.side === 'left'
+        const section = spread?.center ?? (this.#side === 'left'
             ? spread.left ?? spread.right : spread.right ?? spread.left)
         return this.book.sections.indexOf(section)
     }
@@ -413,10 +413,16 @@ export class FixedLayout extends HTMLElement {
         }
         if (index === this.#index) {
             this.#render(side)
+            if (side && side !== this.#side) {
+                this.#side = side
+                this.#reportLocation(reason)
+            }
             return
         }
         this.#index = index
         const spread = this.#spreads[index]
+        this.book.pinPages?.([spread.center, spread.left, spread.right]
+            .filter(Boolean).map(section => section.id))
         if (spread.center) {
             const index = this.book.sections.indexOf(spread.center)
             const src = await spread.center?.load?.()
@@ -816,6 +822,7 @@ export class FixedLayout extends HTMLElement {
     destroy() {
         this.#observer.unobserve(this)
         this.#destroyScroller()
+        this.book?.closePDF?.()
     }
 }
 
