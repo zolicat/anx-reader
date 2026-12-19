@@ -70,3 +70,17 @@ google_service_account.json
 
 # FVM Version Cache
 .fvm/
+
+# Optional local code and distribution products stay outside this repository.
+/lib/extensions/
+/assets/bookshop/
+/release-output/
+*.ipa
+*.apk
+*.dmg
+*.p12
+*.p8
+*.keystore
+*.mobileprovision
+*.env.*
+__pycache__/

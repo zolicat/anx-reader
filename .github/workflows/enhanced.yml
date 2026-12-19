@@ -1,0 +1,118 @@
+name: Enhanced builds
+
+on:
+  push:
+    branches: [enhanced]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enhanced-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/enhanced'
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: macos, os: macos-26}
+          - {platform: ios, os: macos-26}
+          - {platform: android, os: ubuntu-latest}
+          - {platform: windows, os: windows-latest}
+    defaults:
+      run:
+        shell: bash
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check tracked files and read toolchain version
+        id: sdk
+        run: |
+          python scripts/test_verify_distribution.py
+          python scripts/verify_distribution.py --tracked
+          echo "flutter=$(tr -d '\r\n' < .github/flutter-version)" >> "$GITHUB_OUTPUT"
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: runner.os == 'macOS'
+        name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_26.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.flutter }}
+          channel: stable
+      - name: Resolve locked dependencies and generate sources
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Test reader and Flutter application
+        if: matrix.platform == 'macos'
+        run: |
+          node --test assets/foliate-js/test/*.test.mjs
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+          flutter test --no-pub --dart-define=ANX_WEBKIT_QA=true -r expanded
+      - name: Package macOS
+        if: matrix.platform == 'macos'
+        run: |
+          bash scripts/macos_nosign.sh
+          flutter build macos --release --no-pub
+          mkdir -p release-output build/dmg
+          app=build/dmg/AnxReader.app
+          ditto "build/macos/Build/Products/Release/Anx Reader.app" "$app"
+          codesign --force --deep --sign - --timestamp=none --entitlements macos/Runner/Release.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          python scripts/verify_distribution.py "$app"
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "Anx Reader" -srcfolder build/dmg -format UDZO release-output/Anx-Reader-adhoc.dmg
+          hdiutil verify release-output/Anx-Reader-adhoc.dmg
+      - name: Package iOS
+        if: matrix.platform == 'ios'
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          mkdir -p release-output build/Payload
+          ditto build/ios/Release-iphoneos/Runner.app build/Payload/Runner.app
+          (cd build && zip -qyr ../release-output/Anx-Reader-unsigned.ipa Payload)
+          python scripts/verify_distribution.py release-output/*.ipa
+      - name: Package Android preview
+        if: matrix.platform == 'android'
+        run: |
+          ANX_CI_PREVIEW=true flutter build apk --release --no-pub
+          mkdir release-output
+          cp build/app/outputs/flutter-apk/app-release.apk release-output/Anx-Reader-preview.apk
+          python scripts/verify_distribution.py release-output/*.apk
+      - name: Package Windows
+        if: matrix.platform == 'windows'
+        run: |
+          flutter build windows --release --no-pub
+          mkdir release-output
+          release=build/windows/x64/runner/Release
+          cp scripts/windows/x64/*.dll "$release/"
+          (cd "$release" && 7z a -tzip "$GITHUB_WORKSPACE/release-output/Anx-Reader-windows.zip" .)
+          python scripts/verify_distribution.py release-output/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anx-Reader-${{ matrix.platform }}-${{ github.run_number }}
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

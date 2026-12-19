@@ -68,9 +68,12 @@ android {
 
     buildTypes {
         release {
-            // signingConfig signingConfigs.debug
-            signingConfig signingConfigs.release
-
+            if (System.getenv("ANX_CI_PREVIEW") == "true") {
+                applicationIdSuffix ".preview"
+                signingConfig signingConfigs.debug
+            } else {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
